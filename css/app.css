@@ -675,3 +675,18 @@ body { font-variant-numeric: lining-nums; }
 .serif, h1, h2, h3, .insp-msg, .title-block .name, .home-name, .toast .what, .now-name { font-variant-ligatures: common-ligatures no-discretionary-ligatures no-historical-ligatures; font-feature-settings: "dlig" 0, "hlig" 0; }
 .m-stats b, .m-scores b { font-family: var(--sans); font-weight: 800; }
 .rollbox .v { font-family: var(--sans); font-weight: 800; letter-spacing: 0; }
+
+/* ---------- Rules text (spells, custom entries) ---------- */
+.rules p { margin: 0 0 10px; line-height: 1.5; }
+.rules ul { margin: 0 0 10px; padding-left: 20px; } .rules li { margin: 3px 0; line-height: 1.45; }
+.rules-table { overflow-x: auto; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 10px; }
+.rules table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rules th, .rules td { padding: 7px 9px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.rules th { color: var(--brass); font-weight: 700; background: rgba(227,174,88,.08); white-space: nowrap; }
+.rules tr:last-child td { border-bottom: 0; }
+.custom-add { margin-top: 16px; border-style: dashed; color: var(--brass-hi, #f3c77a); }
+.seg.wrap { flex-wrap: wrap; }
+.char-card .char-del { width: 36px; height: 36px; flex: none; opacity: .55; color: #ff8b8b; border-color: transparent; background: transparent; }
+.char-card .char-del:hover, .char-card .char-del:focus-visible { opacity: 1; border-color: rgba(209,75,75,.5); }
+.lib-cta { border-color: rgba(227,174,88,.55); background-image: linear-gradient(180deg, rgba(227,174,88,.14), rgba(227,174,88,.04)); }
+.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
