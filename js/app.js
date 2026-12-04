@@ -35,7 +35,7 @@
   // State & storage
   // ------------------------------------------------------------------
   const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
-  const S = { mode: 'guest', chars: LS.get('hs.chars', []), cur: null, view: 'home', tab: 'main', step: 0, modal: null, toast: null, spellFilter: 'all', sitePack: null, localPacks: LS.get('hs.packs', []) };
+  const S = { mode: 'guest', chars: LS.get('hs.chars', []), cur: null, view: 'home', tab: 'main', step: 0, modal: null, toast: null, spellFilter: 'all', sitePack: null, localPacks: LS.get('hs.packs', []), libPack: LS.get('hs.libPack', null) };
   const ch = () => (S.view === 'peek' && S.peek ? S.peek.char : S.chars.find((c) => c.id === S.cur));
   const Cl = () => window.Cloud;
   const cloudOn = () => S.mode === 'cloud' && Cl() && Cl().user;
@@ -70,7 +70,12 @@
     const srd = Object.assign({}, window.SRD_CONTENT);
     for (const k of replace) srd[k] = [];
     packs.push(srd, ...all);
+    if (S.libPack) packs.push(S.libPack);
     E.loadContent(packs);
+  }
+  function setLibPack(pack) {
+    const key = JSON.stringify(pack || null); if (key === S._libPackKey) return false;
+    S._libPackKey = key; S.libPack = pack; LS.set('hs.libPack', pack); reloadContent(); return true;
   }
 
   // ------------------------------------------------------------------
@@ -225,7 +230,7 @@
       <div><h2>Choose a class</h2><p class="mute small" style="margin:4px 0 0">Your class sets your hit points, proficiencies and the features you gain each level.</p></div>
       <div class="stack-s">${E.DB.classes.map((k) => `
         <div class="card pick row ${k.id === cur ? 'on' : ''}" data-a="setClass" data-id="${k.id}">
-          <div class="grow"><div class="row"><b class="serif" style="font-size:17px">${esc(k.name)}</b><span class="pill">d${k.hitDie}</span>${(k.primary || []).map((a) => `<span class="pill gold">${ABS[a]}</span>`).join('')}${k.caster ? '<span class="pill violet">Spells</span>' : ''}</div>
+          <div class="grow"><div class="row"><b class="serif" style="font-size:17px">${esc(k.name)}</b>${k.library ? '<span class="pill violet">Table Library</span>' : ''}<span class="pill">d${k.hitDie}</span>${(k.primary || []).map((a) => `<span class="pill gold">${ABS[a]}</span>`).join('')}${k.caster ? '<span class="pill violet">Spells</span>' : ''}</div>
           <div class="small mute" style="margin-top:3px">${esc(k.blurb || '')}</div></div><div class="check"></div>
         </div>`).join('')}</div>
       ${curDef ? `
@@ -273,7 +278,7 @@
       <div><h2>Choose a species</h2><p class="mute small" style="margin:4px 0 0">Your species sets your size, speed and special traits.</p></div>
       <div class="stack-s">${E.DB.species.map((x) => `
         <div class="card pick row ${x.id === c.species ? 'on' : ''}" data-a="setSpecies" data-id="${x.id}">
-          <div class="grow"><div class="row"><b class="serif" style="font-size:17px">${esc(x.name)}</b><span class="pill">${esc(x.size || 'Medium')}</span><span class="pill">${x.speed || 30} ft</span></div>
+          <div class="grow"><div class="row"><b class="serif" style="font-size:17px">${esc(x.name)}</b>${x.library ? '<span class="pill violet">Table Library</span>' : ''}<span class="pill">${esc(x.size || 'Medium')}</span><span class="pill">${x.speed || 30} ft</span></div>
           <div class="small mute" style="margin-top:3px">${esc(x.blurb || (x.features || []).map((f) => f.name).join(', '))}</div></div><div class="check"></div>
         </div>`).join('')}</div>
       ${sp ? `<div class="section-title">${esc(sp.name)} traits</div>
@@ -642,9 +647,89 @@
     return changed;
   }
   const DMG_TYPES = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder'];
+
+  // ------------------------------------------------------------------
+  // TABLE LIBRARY → content pack (custom classes, subclasses, species)
+  // ------------------------------------------------------------------
+  const ARR20 = (m) => { const a = []; let v = 0; for (let l = 1; l <= 20; l++) { if (m[l] !== undefined) v = m[l]; a.push(v); } return a; };
+  const USE_OPTS = [['', 'No limit'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['6', '6'], ['prof', 'Prof. bonus'], ['level', 'Class level'], ['str', 'Str mod'], ['dex', 'Dex mod'], ['con', 'Con mod'], ['int', 'Int mod'], ['wis', 'Wis mod'], ['cha', 'Cha mod']];
+  const CASTER_TABLES = () => {
+    const src = (id) => (((window.SRD_CONTENT || {}).classes || []).find((c) => c.id === id) || {}).caster || {};
+    const pick = (c) => ({ cantrips: c.cantrips, prepared: c.prepared, pactSlots: c.pactSlots, pactLevel: c.pactLevel });
+    return { full: pick(src('cleric')), half: pick(src('paladin')), pact: pick(src('warlock')),
+      third: { cantrips: ARR20({ 3: 2, 10: 3 }), prepared: [0, 0, 3, 4, 4, 4, 5, 6, 6, 7, 8, 8, 9, 10, 10, 11, 11, 11, 12, 13] } };
+  };
+  function libFeatures(e, id, levelCap) {
+    const resources = []; const feats = [];
+    (e.features || []).forEach((f, i) => {
+      if (!f || !String(f.name || '').trim()) return;
+      const lvl = Math.max(1, Math.min(levelCap, Number(f.level) || 1));
+      const out = { level: lvl, name: String(f.name).trim().slice(0, 60), desc: f.desc || '' };
+      if (['action', 'bonus', 'reaction', 'other'].includes(f.act)) out.act = f.act;
+      const dice = String(f.dice || '').replace(/\s+/g, ''); if (/^\d*d\d+([+-]\d+)?$/i.test(dice)) out.roll = dice;
+      if (f.uses) { const rid = id + '-r' + i; const u = /^\d+$/.test(f.uses) ? Number(f.uses) : f.uses; resources.push({ id: rid, name: out.name, uses: u, recharge: f.recharge === 'short' ? 'short' : 'long', from: lvl }); out.res = rid; }
+      feats.push(out);
+    });
+    return { feats, resources };
+  }
+  function libToPack(entries) {
+    const pack = { classes: [], subclasses: [], species: [] };
+    const T = CASTER_TABLES();
+    for (const e of entries || []) {
+      const id = 'lib-' + e.id;
+      if (e.type === 'class') {
+        const { feats, resources } = libFeatures(e, id, 20);
+        const subLvl = Math.max(1, Math.min(20, Number(e.subclassLevel) || 3));
+        feats.push({ level: subLvl, name: e.name + ' Subclass', desc: 'Choose a subclass. You gain its features at the levels it lists.', subclass: true });
+        if (e.asi !== false) {
+          for (const l of [4, 8, 12, 16]) feats.push({ level: l, name: 'Ability Score Improvement', desc: 'Take the Ability Score Improvement feat or another General feat you qualify for.', choices: [{ id: 'feat', type: 'feat', category: 'general', label: 'General feat (or ASI)' }] });
+          feats.push({ level: 19, name: 'Epic Boon', desc: 'Gain an Epic Boon feat (or another feat you qualify for).', choices: [{ id: 'boon', type: 'feat', category: 'epic', label: 'Epic Boon' }] });
+        }
+        const prog = ['full', 'half', 'third', 'pact'].includes(e.caster) ? e.caster : null;
+        if (prog) feats.push({ level: prog === 'third' ? 3 : 1, name: 'Spellcasting', desc: `You cast spells from the ${E.titleCase(e.spellList || 'wizard')} list using ${ABN[e.castAbility || 'int']}. Prepare spells on the Spells tab.` });
+        feats.sort((a, b) => a.level - b.level);
+        const skillsFrom = Object.keys(E.SKILLS).filter((k) => e['sk_' + k]);
+        const def = { id, name: e.name, library: true, hitDie: [6, 8, 10, 12].includes(Number(e.hitDie)) ? Number(e.hitDie) : 8, primary: [e.primary || 'str'],
+          saves: AB.filter((a) => e['sv_' + a]).slice(0, 2), armor: ['light', 'medium', 'heavy', 'shield'].filter((a) => e['ar_' + a]), weapons: ['simple', 'martial'].filter((w) => e['wp_' + w]), tools: [],
+          skills: { n: Math.max(0, Math.min(6, Number(e.skillsN) || 2)), from: skillsFrom.length ? skillsFrom : Object.keys(E.SKILLS) },
+          subclassLevel: subLvl, blurb: e.blurb || 'A class from your DM\'s Table Library.', resources, columns: [], features: feats, subclasses: [] };
+        if (e.mastery) def.masteries = ARR20({ 1: 2, 4: 3, 10: 4 });
+        if (prog) def.caster = Object.assign({ ability: ['int', 'wis', 'cha'].includes(e.castAbility) ? e.castAbility : 'int', progression: prog, list: e.spellList || 'wizard' }, T[prog]);
+        pack.classes.push(def);
+      } else if (e.type === 'subclass' && e.parent) {
+        const { feats, resources } = libFeatures(e, id, 20);
+        pack.subclasses.push({ class: e.parent, id, name: e.name, library: true, blurb: e.blurb || '', features: feats.sort((a, b) => a.level - b.level), resources });
+      } else if (e.type === 'species') {
+        const { feats, resources } = libFeatures(e, id, 20);
+        const dv = Number(e.darkvision) || 0; const pre = [];
+        if (dv) pre.push({ level: 1, name: 'Darkvision', desc: dv + ' ft.', effects: [{ darkvision: dv }] });
+        if (e.resist) pre.push({ level: 1, name: E.titleCase(e.resist) + ' Resistance', desc: 'Resistance to ' + E.titleCase(e.resist) + ' damage.', effects: [{ resist: [e.resist] }] });
+        pack.species.push({ id, name: e.name, library: true, size: e.size || 'Medium', speed: Number(e.speed) || 30, blurb: e.blurb || '', resources, features: pre.concat(feats.sort((a, b) => a.level - b.level)) });
+      }
+    }
+    return pack.classes.length || pack.subclasses.length || pack.species.length ? pack : null;
+  }
+  // the feature-row editor used by class / subclass / species entries
+  function featRows(d, levelLabel) {
+    const rows = d.features || [];
+    const sel = (path, opts, val) => `<select data-cb="${path}">${opts.map(([v, n]) => `<option value="${v}" ${String(val ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+    return `<div class="stack-s">${rows.map((f, i) => `
+      <div class="card tight frow"><div class="row" style="gap:8px"><input type="number" inputmode="numeric" min="1" max="20" style="width:64px;text-align:center" value="${Number(f.level) || 1}" data-cb="features.${i}.level" aria-label="${levelLabel}">
+        <input class="grow" value="${esc(f.name || '')}" data-cb="features.${i}.name" placeholder="Feature name" maxlength="60">
+        <button class="iconbtn" data-a="custFeatDel" data-i="${i}" aria-label="Remove">${I.x}</button></div>
+        <textarea rows="2" data-cb="features.${i}.desc" placeholder="What it does, in your own words">${esc(f.desc || '')}</textarea>
+        <div class="grid2" style="grid-template-columns:1fr 1fr 1fr;gap:6px">${sel(`features.${i}.act`, [['', 'Passive'], ['action', 'Action'], ['bonus', 'Bonus'], ['reaction', 'Reaction'], ['other', 'Other']], f.act)}
+          ${sel(`features.${i}.uses`, USE_OPTS.map(([v, n]) => [v, v ? 'Uses: ' + n : n]), f.uses)}${sel(`features.${i}.recharge`, [['long', 'Long Rest'], ['short', 'Short Rest']], f.recharge || 'long')}</div>
+        <input value="${esc(f.dice || '')}" data-cb="features.${i}.dice" placeholder="Dice to roll (optional), e.g. 1d8" autocapitalize="off" autocomplete="off"></div>`).join('')}
+      <button class="btn block custom-add" data-a="custFeatAdd">${I.plus} Add a feature</button>
+      <p class="tiny mute">The number on the left is the ${levelLabel} it's gained at.</p></div>`;
+  }
   function newDraft(t, act, source) {
     if (t === 'spell') return { type: 'spell', id: uid(), level: 1, time: 'action', range: '', dur: 'Instantaneous', roll: '', atk: 'ranged', save: 'dex', healMod: true, scale: true, source: source || '' };
     if (t === 'weapon') return { type: 'weapon', id: uid(), wrange: 'melee', wcat: 'martial', wtype: 'slashing', source: source || '' };
+    if (t === 'class') return { type: 'class', id: uid(), source: 'Classes', hitDie: '8', primary: 'str', sv_str: true, sv_con: true, ar_light: true, wp_simple: true, skillsN: '2', caster: 'none', castAbility: 'int', spellList: 'wizard', subclassLevel: 3, asi: true, features: [{ level: 1, name: '', recharge: 'long' }] };
+    if (t === 'subclass') return { type: 'subclass', id: uid(), source: 'Subclasses', parent: '', features: [{ level: 3, name: '', recharge: 'long' }] };
+    if (t === 'species') return { type: 'species', id: uid(), source: 'Species', size: 'Medium', speed: 30, darkvision: '0', resist: '', features: [{ level: 1, name: '', recharge: 'long' }] };
     return { type: 'feature', id: uid(), act: act || '', uses: 0, recharge: 'long', source: source || '' };
   }
   function viewCustom(m, c, s) {
@@ -656,11 +741,47 @@
     const lib = m.target === 'library';
     const libCount = !lib && !m.edit && window.CampaignUI ? window.CampaignUI.libraryCount() : 0;
     const head = (libCount ? `<button class="card row tap lib-cta" data-a="libPick"><div class="grow" style="text-align:left"><b>Choose from your DM's Table Library</b><div class="small mute">${libCount} entr${libCount === 1 ? 'y' : 'ies'} ready to add</div></div><span class="pill gold">Browse</span></button><div class="tiny mute center">or make your own</div>` : '')
-      + (m.edit ? '' : `<div class="seg">${[['feature', 'Feature / feat'], ['spell', 'Spell'], ['weapon', 'Weapon']].map(([v, n]) => `<button class="${kind === v ? 'on' : ''}" data-a="custKind" data-v="${v}">${n}</button>`).join('')}</div>`);
+      + (m.edit ? '' : `<div class="seg ${lib ? 'wrap' : ''}">${[['feature', 'Feature / feat'], ['spell', 'Spell'], ['weapon', 'Weapon']].concat(lib ? [['class', 'Class'], ['subclass', 'Subclass'], ['species', 'Species']] : []).map(([v, n]) => `<button class="${kind === v ? 'on' : ''}" data-a="custKind" data-v="${v}">${n}</button>`).join('')}</div>`);
     const lvlField = `${lab('Unlocks at character level', 'optional · good for subclass features')}<input type="number" inputmode="numeric" min="0" max="20" value="${Number(d.minLevel) || ''}" placeholder="Always" data-cb="minLevel">`;
     const groupField = lib ? `${lab('Group', 'players can add a whole group at once')}${inp('source', 'e.g. Battle Master, Homebrew spells, Loot')}` : '';
     let body;
-    if (kind === 'spell') {
+    const ck = (field, t) => `<label class="row small"><input type="checkbox" style="width:auto" ${d[field] ? 'checked' : ''} data-cb="${field}" data-bool="1"> ${t}</label>`;
+    if (kind === 'class') {
+      const lists = ['bard', 'cleric', 'druid', 'paladin', 'ranger', 'sorcerer', 'warlock', 'wizard'];
+      body = `
+        ${lab('Class name')}${inp('name', 'e.g. Blood Hunter', 'maxlength="60"')}
+        ${lab('One-line description', 'shown in the builder')}${inp('blurb', 'e.g. A hunter who trades vitality for power')}
+        ${lab('Hit die')}${seg('hitDie', [['6', 'd6'], ['8', 'd8'], ['10', 'd10'], ['12', 'd12']])}
+        <div class="grid2"><div>${lab('Primary ability')}<select data-cb="primary">${AB.map((a) => `<option value="${a}" ${d.primary === a ? 'selected' : ''}>${ABN[a]}</option>`).join('')}</select></div>
+          <div>${lab('Subclass at level')}<input type="number" inputmode="numeric" min="1" max="20" value="${Number(d.subclassLevel) || 3}" data-cb="subclassLevel"></div></div>
+        ${lab('Saving throws', 'pick two')}<div class="row wrap" style="gap:10px">${AB.map((a) => ck('sv_' + a, ABN[a])).join('')}</div>
+        ${lab('Armor training')}<div class="row wrap" style="gap:10px">${['light', 'medium', 'heavy', 'shield'].map((a) => ck('ar_' + a, E.titleCase(a === 'shield' ? 'shields' : a))).join('')}</div>
+        ${lab('Weapons')}<div class="row wrap" style="gap:10px">${ck('wp_simple', 'Simple')}${ck('wp_martial', 'Martial')}${ck('mastery', 'Weapon Mastery')}</div>
+        <div class="grid2"><div>${lab('Skills to choose')}<select data-cb="skillsN">${[1, 2, 3, 4].map((n) => `<option value="${n}" ${String(d.skillsN) === String(n) ? 'selected' : ''}>${n}</option>`).join('')}</select></div><div class="tiny mute" style="align-self:end">From the ticked skills, or any skill if none are ticked.</div></div>
+        <details class="card tight"><summary class="small">Skill list</summary><div class="row wrap" style="gap:8px;margin-top:8px">${Object.keys(E.SKILLS).map((k) => ck('sk_' + k, E.titleCase(k))).join('')}</div></details>
+        ${lab('Spellcasting')}${seg('caster', [['none', 'None'], ['full', 'Full'], ['half', 'Half'], ['third', 'Third'], ['pact', 'Pact']])}
+        ${d.caster && d.caster !== 'none' ? `<div class="grid2"><div>${lab('Casting ability')}<select data-cb="castAbility">${ABL3.map(([a, n]) => `<option value="${a}" ${d.castAbility === a ? 'selected' : ''}>${ABN[a]}</option>`).join('')}</select></div>
+          <div>${lab('Spell list')}<select data-cb="spellList">${lists.map((l) => `<option value="${l}" ${d.spellList === l ? 'selected' : ''}>${E.titleCase(l)}</option>`).join('')}</select></div></div>
+          <p class="tiny mute">Full = like a Wizard, Half = like a Paladin, Third = starts at level 3, Pact = like a Warlock. Slots and prepared spells are worked out for you.</p>` : ''}
+        ${ck('asi', 'Standard Ability Score Improvements (levels 4, 8, 12, 16) and Epic Boon (19)')}
+        <div class="section-title">Class features</div>${featRows(d, 'class level')}`;
+    } else if (kind === 'subclass') {
+      const classes = E.DB.classes.filter((k) => !d.id || k.id !== 'lib-' + d.id);
+      body = `
+        ${lab('Subclass name')}${inp('name', 'e.g. Battle Master', 'maxlength="60"')}
+        ${lab('For class')}<select data-cb="parent"><option value="">Choose…</option>${classes.map((k) => `<option value="${k.id}" ${d.parent === k.id ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select>
+        ${lab('One-line description', 'optional')}${inp('blurb', 'e.g. Tactical maneuvers fuelled by Superiority Dice')}
+        <div class="section-title">Subclass features</div>${featRows(d, 'class level')}`;
+    } else if (kind === 'species') {
+      body = `
+        ${lab('Species name')}${inp('name', 'e.g. Tabaxi', 'maxlength="60"')}
+        ${lab('One-line description', 'shown in the builder')}${inp('blurb', 'e.g. Curious cat-folk with lightning reflexes')}
+        ${lab('Size')}${seg('size', [['Small', 'Small'], ['Medium', 'Medium'], ['Small or Medium', 'Either']])}
+        <div class="grid2"><div>${lab('Speed (ft)')}<input type="number" inputmode="numeric" min="0" max="120" value="${Number(d.speed) || 30}" data-cb="speed"></div>
+          <div>${lab('Darkvision')}<select data-cb="darkvision">${[['0', 'None'], ['60', '60 ft'], ['120', '120 ft']].map(([v, n]) => `<option value="${v}" ${String(d.darkvision) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
+        ${lab('Damage resistance', 'optional')}<select data-cb="resist"><option value="">None</option>${DMG_TYPES.map((t) => `<option value="${t}" ${d.resist === t ? 'selected' : ''}>${E.titleCase(t)}</option>`).join('')}</select>
+        <div class="section-title">Traits</div>${featRows(d, 'character level')}`;
+    } else if (kind === 'spell') {
       const longer = !['action', 'bonus', 'reaction'].includes(d.time);
       body = `
         ${lab('Spell name')}${inp('name', 'e.g. Tasha\'s Mind Whip', 'maxlength="60"')}${groupField}
@@ -1048,15 +1169,19 @@
     },
     featInfo: (d) => { const f = (d.cid && sheet.features.find((x) => x.custom === d.cid)) || sheet.features.find((x) => x.name === d.name); if (!f) return; const r = f.res && sheet.resources.find((x) => x.id === f.res);
       const foot = [f.custom && S.view !== 'peek' ? `<button class="btn" data-a="custEdit" data-id="${esc(f.custom)}">Edit</button>` : '',
-        f.roll ? `<button class="btn grow" data-a="rollDmg" data-label="${esc(f.name)}" data-x="${esc(f.roll)}" data-m="0" data-t="">Roll ${esc(f.roll)}</button>` : '',
+        f.roll && /^\d*d\d+([+-]\d+)?$/i.test(f.roll) ? `<button class="btn grow" data-a="rollDmg" data-label="${esc(f.name)}" data-x="${esc(f.roll)}" data-m="0" data-t="">Roll ${esc(f.roll)}</button>` : '',
         r ? `<button class="btn primary grow" data-a="useRes" data-id="${r.id}">Use ${esc(f.name)}</button>` : ''].join('');
       openModal({ type: 'detail', title: f.name, sub: esc(f.source || ''), body: `${f.custom ? `<div class="rules">${rich(f.desc)}</div>` : `<p>${esc(f.desc)}</p>`}${r ? `<div class="card row"><div class="grow"><b>${esc(r.name)}</b><div class="small mute">${r.max - r.used}/${r.max} left</div></div>${resourceCtl(r)}</div>` : ''}`, foot }); },
     useRes: (d) => { const c = ch(); const r = sheet.resources.find((x) => x.id === d.id); if (r.used >= r.max) return flash('No uses left.'); c.used[d.id] = (c.used[d.id] || 0) + 1; S.modal = null; save(); flash(`${r.name}: ${r.max - r.used - 1} left.`); },
     custNew: (d) => openModal({ type: 'custom', target: d.target, campaignId: d.campaign, campaignName: d.cname, d: newDraft(d.t, d.act, d.source) }),
-    custKind: (d) => { const m = S.modal; const keep = { name: m.d.name || '', source: m.d.source || '' }; m.d = Object.assign(newDraft(d.v), keep); render(); },
+    custKind: (d) => { const m = S.modal; const nd = newDraft(d.v); const keep = { name: m.d.name || '' };
+      if (m.d.source && !['class', 'subclass', 'species'].includes(d.v) && !['Classes', 'Subclasses', 'Species'].includes(m.d.source)) keep.source = m.d.source;
+      m.d = Object.assign(nd, keep); render(); },
     custEdit: (d) => { const x = (ch().custom || []).find((y) => y.id === d.id); if (!x) return; const dd = JSON.parse(JSON.stringify(x)); if (dd.type === 'spell') { dd.roll = dd.atk ? 'attack' : dd.save ? 'save' : ''; if (!dd.atk) dd.atk = 'ranged'; if (!dd.save) dd.save = 'dex'; dd.healMod = dd.healMod !== false; }
       S.prevModal = null; openModal({ type: 'custom', edit: true, d: dd }); },
     custSet: (d) => { S.modal.d[d.f] = d.v; render(); },
+    custFeatAdd: () => { const f = S.modal.d.features = S.modal.d.features || []; const last = f[f.length - 1]; f.push({ level: last ? Number(last.level) || 1 : 1, name: '', recharge: 'long' }); render(); setTimeout(() => { const el = document.querySelectorAll('[data-cb$=".name"]'); if (el.length) el[el.length - 1].focus(); }, 30); },
+    custFeatDel: (d) => { S.modal.d.features.splice(Number(d.i), 1); render(); },
     libPick: () => window.CampaignUI.openPicker(),
     libDel: (d) => window.CampaignUI.libraryDelete(S.modal, d.id),
     custRoll: (d) => { S.modal.d.roll = d.v; render(); },
@@ -1065,6 +1190,14 @@
       if (!d.name) return flash('Give it a name first.');
       const diceOk = (v) => !v || /^\s*\d*d\d+(\s*[+\-]\s*\d+)?\s*$|^\s*\d+\s*$/i.test(v);
       d.minLevel = Math.max(0, Math.min(20, Number(d.minLevel) || 0)) || undefined;
+      if (['class', 'subclass', 'species'].includes(d.type)) {
+        d.features = (d.features || []).filter((f) => f && String(f.name || '').trim());
+        for (const f of d.features) { f.level = Math.max(1, Math.min(20, Number(f.level) || 1)); if (f.dice && !/^\s*\d*d\d+(\s*[+\-]\s*\d+)?\s*$/i.test(f.dice)) return flash(`Dice for "${f.name}" look like 1d8 or 2d6+3.`); }
+        if (d.type === 'subclass' && !d.parent) return flash('Pick which class this subclass is for.');
+        if (d.type === 'class' && AB.filter((a) => d['sv_' + a]).length !== 2) return flash('Tick exactly two saving throws.');
+        delete d.minLevel;
+        return window.CampaignUI.librarySave(m, d, !!btn.more);
+      }
       if (d.type === 'weapon') {
         if (!/^\s*\d*d\d+\s*$|^\s*\d+\s*$/i.test(d.dmg || '')) return flash('Damage dice look like 1d8.');
         delete d.minLevel;
@@ -1188,7 +1321,12 @@
   document.addEventListener('input', (e) => {
     const t = e.target; const c = S.view === 'peek' ? null : ch();
     if (t.dataset.bind && c) { setPath(c, t.dataset.bind, t.dataset.num ? Number(t.value || 0) : t.value); save(); if (t.dataset.bind === 'name') { const n = $('.title-block .name'); if (n) n.textContent = t.value || 'Unnamed hero'; } }
-    if (t.dataset.cb && S.modal && S.modal.d) { S.modal.d[t.dataset.cb] = t.dataset.bool ? t.checked : t.value; if (t.tagName === 'SELECT' && t.dataset.cb === 'level') render(); }
+    if (t.dataset.cb && S.modal && S.modal.d) {
+      const v = t.dataset.bool ? t.checked : t.value; const path = t.dataset.cb.split('.'); let o = S.modal.d;
+      for (let i = 0; i < path.length - 1; i++) { if (o[path[i]] == null) o[path[i]] = /^\d+$/.test(path[i + 1]) ? [] : {}; o = o[path[i]]; }
+      o[path[path.length - 1]] = v;
+      if (t.tagName === 'SELECT' && t.dataset.cb === 'level') render();
+    }
     if (t.dataset.ibind && c) { const it = c.inventory.find((x) => x.uid === t.dataset.u); if (it) { it[t.dataset.ibind] = t.dataset.bool ? t.checked : t.dataset.num ? Number(t.value || 0) : t.value; save(); } }
     if (t.dataset.live && S.modal) { S.modal.q = t.value; const pos = t.selectionStart; render(); const n = $(`[data-live="${t.dataset.live}"]`); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
   });
@@ -1242,6 +1380,6 @@
     render();
     if ('serviceWorker' in navigator && location.protocol === 'https:' && !/claude|claudeusercontent/.test(location.host)) navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-  window.Hearthsheet = { S, A, render, esc, flash, showToast, askConfirm, openModal, closeModal, ch, save, I, persist: () => save(), rich, plain, newDraft, addLibEntry, syncLibCopies, weaponItem, ORD };
+  window.Hearthsheet = { S, A, render, esc, flash, showToast, askConfirm, openModal, closeModal, ch, save, I, persist: () => save(), rich, plain, newDraft, addLibEntry, syncLibCopies, weaponItem, ORD, libToPack, setLibPack };
   boot();
 })();

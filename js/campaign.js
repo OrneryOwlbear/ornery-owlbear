@@ -48,7 +48,7 @@
     if (window.InitUI) window.InitUI.resume();
   }
   function onSignedOut() {
-    signedInFor = null; S.library = {};
+    signedInFor = null; S.library = {}; H.setLibPack(null);
     if (window.InitUI) window.InitUI.leave();
     S.mode = Cl.available ? 'cloud' : 'guest'; S.chars = []; S.cur = null; S.campaigns = null; S.campaign = null; S.adminUsers = null;
     S.view = 'auth'; S.auth = Object.assign(S.auth, { mode: 'signin', password: '', err: '', info: '' }); S.modal = null;
@@ -316,18 +316,21 @@
     if (!Cl.user || !S.campaigns) return;
     const ids = only ? [only] : S.campaigns.map((c) => c.id);
     await Promise.all(ids.map(async (id) => { try { S.library[id] = await Cl.rpc('library_list', { p_campaign: id }); } catch (e) { /* not in it anymore */ } }));
-    syncAllCopies(); softRender();
+    rebuildPack(); syncAllCopies(); softRender();
   }
+  const PICKABLE = ['feature', 'spell', 'weapon'];
+  function rebuildPack() { const all = [].concat(...Object.values(S.library).map((l) => l || [])); if (H.setLibPack(H.libToPack(all))) H.render(); }
   function libIndex() { const all = {}; for (const list of Object.values(S.library)) for (const e of list || []) all[e.id] = e; return all; }
   function syncAllCopies() {
     const all = libIndex(); let any = false;
     for (const c of S.chars || []) if (H.syncLibCopies(c, all)) { c.updated = Date.now(); any = true; if (Cl.user) Cl.queueSave(c); }
     if (any) Cl.cache(S.chars);
   }
-  function libraryCount() { return Object.values(S.library).reduce((n, l) => n + (l || []).length, 0); }
+  function libraryCount() { return Object.values(S.library).reduce((n, l) => n + (l || []).filter((e) => PICKABLE.includes(e.type)).length, 0); }
   const campName = (id) => ((S.campaigns || []).find((c) => c.id === id) || (S.campaign && S.campaign.id === id ? S.campaign : null) || { name: 'Campaign' }).name;
   const isDmOf = (id) => !!((S.campaigns || []).find((c) => c.id === id && c.isDm) || (S.campaign && S.campaign.id === id && S.campaign.isDm));
-  const typePill = (e) => e.type === 'spell' ? `<span class="pill violet">${e.level ? H.ORD(Number(e.level)) + ' spell' : 'Cantrip'}</span>` : e.type === 'weapon' ? '<span class="pill ember">Weapon</span>' : '<span class="pill">Feature</span>';
+  const typePill = (e) => e.type === 'spell' ? `<span class="pill violet">${e.level ? H.ORD(Number(e.level)) + ' spell' : 'Cantrip'}</span>` : e.type === 'weapon' ? '<span class="pill ember">Weapon</span>'
+    : e.type === 'class' ? '<span class="pill gold">Class</span>' : e.type === 'subclass' ? `<span class="pill gold">${esc((E.DB.idx.classes[e.parent] || {}).name ? E.DB.idx.classes[e.parent].name + ' subclass' : 'Subclass')}</span>` : e.type === 'species' ? '<span class="pill gold">Species</span>' : '<span class="pill">Feature</span>';
   const groupsOf = (list) => { const g = {}; for (const e of list || []) (g[e.source || 'Other'] = g[e.source || 'Other'] || []).push(e); return Object.entries(g); };
   function hasEntry(ch, e) { return !!ch && ((ch.custom || []).some((x) => x.lib === e.id) || (ch.inventory || []).some((x) => x.lib === e.id)); }
 
@@ -338,7 +341,7 @@
       <div class="grow title-block"><div class="name">Table Library</div><div class="sub">${esc(campName(id))} · ${list.length} entr${list.length === 1 ? 'y' : 'ies'}</div></div></div></div>
     <main class="stack">
       <div class="card"><b class="serif" style="font-size:18px">Your table's own rules</b>
-        <p class="small mute" style="margin:6px 0 0">Add the subclass features, feats, spells and gear your table uses. Players pick them from their sheet (Features → Custom), one at a time or a whole group at once. Write each one as a short summary in your own words.</p></div>
+        <p class="small mute" style="margin:6px 0 0">Add the classes, subclasses, species, feats, spells and gear your table uses. Classes, subclasses and species show up in the character builder; everything else players add from their sheet (Features → Custom). Write each one as a short summary in your own words.</p></div>
       ${dm ? `<button class="btn primary block" data-a="cpLibNew">${ICON.plus} New entry</button>` : ''}
       ${list.length ? groupsOf(list).map(([g, es]) => `<div class="section-title">${esc(g)} · ${es.length}</div><div class="list">${es.map((e) => `
         <div class="li ${dm ? 'tap' : ''}" ${dm ? `data-a="cpLibEdit" data-id="${e.id}"` : ''} style="display:block"><div class="row"><b class="grow">${esc(e.name)}</b>${e.minLevel ? `<span class="pill">Lv ${Number(e.minLevel)}</span>` : ''}${typePill(e)}</div>
@@ -349,12 +352,13 @@
   }
 
   function viewPicker(m) {
-    const ch = H.ch(); const ids = Object.keys(S.library).filter((id) => (S.library[id] || []).length);
+    const ch = H.ch(); const pick = (id) => (S.library[id] || []).filter((e) => PICKABLE.includes(e.type));
+    const ids = Object.keys(S.library).filter((id) => pick(id).length);
     const lvl = ch ? (ch.levels || []).length : 0;
     return shell("DM's Table Library", `<div class="stack-s">
       <p class="small mute" style="margin:0">Adding to <b>${esc((ch && ch.name) || 'your character')}</b>. Features marked with a level appear on the sheet once you reach it.</p>
       ${ids.length ? ids.map((cid) => `${ids.length > 1 ? `<div class="section-title">${esc(campName(cid))}</div>` : ''}
-        ${groupsOf(S.library[cid]).map(([g, es]) => { const left = es.filter((e) => !hasEntry(ch, e)).length; return `
+        ${groupsOf(pick(cid)).map(([g, es]) => { const left = es.filter((e) => !hasEntry(ch, e)).length; return `
         <div class="card" style="padding:0;overflow:hidden"><div class="row" style="padding:12px 14px;border-bottom:1px solid var(--line)"><b class="grow serif" style="font-size:17px">${esc(g)}</b>
           ${left ? `<button class="btn sm primary" data-a="libAddGroup" data-c="${cid}" data-g="${esc(g)}">Add all ${left > 1 ? '(' + left + ')' : ''}</button>` : '<span class="pill moss">All added</span>'}</div>
           <div class="list" style="border:0;border-radius:0">${es.map((e) => { const got = hasEntry(ch, e); return `
@@ -385,12 +389,12 @@
     S.library[cid] = list; FX.play('tick');
     if (more) { S.modal = { type: 'custom', target: 'library', campaignId: cid, campaignName: m.campaignName, d: H.newDraft(d.type, d.act, d.source) }; H.flash(`${d.name} saved. Next one…`); }
     else { S.modal = null; H.flash(`${d.name} saved to the library.`); }
-    syncAllCopies(); H.render();
+    rebuildPack(); syncAllCopies(); H.render();
   }
   function libraryDelete(m, id) {
     H.askConfirm('Delete this library entry?', 'Players who already added it keep their copy.', 'Delete', async () => {
       const list = await busy(() => Cl.rpc('library_delete', { p_campaign: m.campaignId, p_ids: [id] }));
-      if (list) S.library[m.campaignId] = list; H.render();
+      if (list) S.library[m.campaignId] = list; rebuildPack(); H.render();
     });
   }
 
@@ -590,7 +594,8 @@
     }),
     cpLibrary: () => { S.libCampaignId = S.campaign.id; S.view = 'library'; window.scrollTo(0, 0); H.render(); loadLibraries(S.campaign.id); },
     cpLibBack: () => { S.view = 'campaign'; H.render(); },
-    cpLibNew: (d) => H.openModal({ type: 'custom', target: 'library', campaignId: S.libCampaignId, campaignName: campName(S.libCampaignId), d: H.newDraft('feature', '', d.source || '') }),
+    cpLibNew: (d) => { const t = { Classes: 'class', Subclasses: 'subclass', Species: 'species' }[d.source] || 'feature';
+      H.openModal({ type: 'custom', target: 'library', campaignId: S.libCampaignId, campaignName: campName(S.libCampaignId), d: H.newDraft(t, '', t === 'feature' ? d.source || '' : undefined) }); },
     cpLibEdit: (d) => {
       const e = libEntry(S.libCampaignId, d.id); if (!e) return;
       const dd = JSON.parse(JSON.stringify(e)); delete dd.updatedAt;
@@ -604,7 +609,7 @@
       openPicker();
     },
     libAdd: (d) => { const e = libEntry(d.c, d.id); if (e) addEntries(d.c, [e]); },
-    libAddGroup: (d) => addEntries(d.c, (S.library[d.c] || []).filter((e) => (e.source || 'Other') === d.g)),
+    libAddGroup: (d) => addEntries(d.c, (S.library[d.c] || []).filter((e) => PICKABLE.includes(e.type) && (e.source || 'Other') === d.g)),
     cpRun: () => window.InitUI.runCombat(S.campaign.id, S.campaign.name),
     cpJoinCombat: () => window.InitUI.joinCombat(S.campaign.id, S.campaign.name),
     cpImportGuest: () => busy(async () => {
