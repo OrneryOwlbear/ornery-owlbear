@@ -185,26 +185,14 @@
     flashTimer = setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 450); }, kind === 'turn' ? 2300 : kind === 'combat' ? 2600 : 1700);
   }
 
-  // The Ornery Owlbear's Inspiration token: a brass coin stamped with a cranky owl
-  const COIN = `<svg viewBox="0 0 120 120" class="coin-svg" aria-hidden="true">
-    <defs>
-      <radialGradient id="cg1" cx="38%" cy="30%" r="75%"><stop offset="0" stop-color="#fff6cf"/><stop offset=".35" stop-color="#f3cf86"/><stop offset=".72" stop-color="#d49a3c"/><stop offset="1" stop-color="#8a5a12"/></radialGradient>
-      <linearGradient id="cg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c08a2c"/><stop offset="1" stop-color="#5e3a0b"/></linearGradient>
-    </defs>
-    <circle cx="60" cy="60" r="57" fill="url(#cg2)"/>
-    <circle cx="60" cy="60" r="52" fill="url(#cg1)"/>
-    <circle cx="60" cy="60" r="46" fill="none" stroke="#8a5a12" stroke-width="1.4" stroke-dasharray="1.5 3.5" opacity=".75"/>
-    <path d="M30 32 L45 45 Q60 39 75 45 L90 32 L89 60 Q86 88 60 96 Q34 88 31 60 Z" fill="#8a5a12" opacity=".28"/>
-    <path d="M30 32 L45 45 Q60 39 75 45 L90 32" fill="none" stroke="#6b430b" stroke-width="2.2" stroke-linejoin="round"/>
-    <circle cx="47" cy="61" r="14" fill="#fff1cc" stroke="#8a5a12" stroke-width="1.5"/>
-    <circle cx="73" cy="61" r="14" fill="#fff1cc" stroke="#8a5a12" stroke-width="1.5"/>
-    <circle cx="48" cy="62" r="7.2" fill="#f0a020" stroke="#6b430b" stroke-width="1.4"/><circle cx="72" cy="62" r="7.2" fill="#f0a020" stroke="#6b430b" stroke-width="1.4"/>
-    <circle cx="49.5" cy="63" r="3.3" fill="#2a1608"/><circle cx="70.5" cy="63" r="3.3" fill="#2a1608"/>
-    <circle cx="47" cy="60" r="1.3" fill="#fff"/><circle cx="68" cy="60" r="1.3" fill="#fff"/>
-    <path d="M35 50 L57 57 M85 50 L63 57" stroke="#5e3a0b" stroke-width="4.2" stroke-linecap="round"/>
-    <path d="M55.5 67 L64.5 67 L60 80 Z" fill="#5a4636" stroke="#2a1608" stroke-width="1.4" stroke-linejoin="round"/>
-    <path d="M48 86 q4 3.5 8 0 q4 3.5 8 0 q4 3.5 8 0" fill="none" stroke="#8a5a12" stroke-width="1.6" stroke-linecap="round"/>
-  </svg>`;
+  // The Ornery Owlbear's Inspiration token: a two-sided 3D coin (star on the front, owlbear on the back)
+  // with a stacked metal edge, so it reads as a real coin when it spins.
+  const COIN_IMG = ['img/coin-star.webp', 'img/coin-owlbear.webp', 'img/coin-star-sm.webp'];
+  COIN_IMG.forEach((src) => { const im = new Image(); im.decoding = 'async'; im.src = src; });
+  const EDGE_SLICES = 12;
+  const COIN = `<div class="coin3d" aria-hidden="true"><i class="coin-face coin-front"></i>${
+    Array.from({ length: EDGE_SLICES }, (_, k) => `<i class="coin-edge" style="--k:${((k / (EDGE_SLICES - 1) - 0.5) * 0.92).toFixed(3)}"></i>`).join('')
+  }<i class="coin-face coin-back"></i></div>`;
 
   const queue = []; let showing = false;
   // Big celebration. Resolves when the player taps "Claim".

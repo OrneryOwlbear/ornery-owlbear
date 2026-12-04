@@ -136,7 +136,7 @@
           <div class="avatar">${esc((c.name || '?')[0].toUpperCase())}</div>
           <div class="grow"><div class="serif" style="font-size:18px">${esc(c.name || 'Unnamed hero')}</div>
           <div class="small mute">${esc(sub || 'Not started')}</div></div>
-          ${c.inspiration ? `<span class="pill gold" title="Inspiration">✦ ${Number(c.inspiration)}</span>` : ''}
+          ${c.inspiration ? `<span class="pill gold" title="Inspiration"><i class="coin-mini"></i>${Number(c.inspiration)}</span>` : ''}
           <div class="center"><div class="serif" style="font-size:22px;font-weight:700">${s.total || '–'}</div><div class="tiny mute">LEVEL</div></div>
         </div>`; }).join('')}</div>` : `<div class="empty card">No characters yet. Tap <b>New character</b> to begin.</div>`}
       ${signed ? CU.homeCampaigns() : ''}
@@ -435,7 +435,7 @@
     <div class="stat3" style="margin-top:8px">
       <div class="card"><div class="v">${sign(s.pb)}</div><div class="l">Proficiency</div></div>
       <div class="card"><div class="v">${s.passive.perception}</div><div class="l">Passive Perc.</div></div>
-      <button class="card insp-card ${Number(c.inspiration) ? 'has' : ''}" data-a="inspire" data-insp-target aria-label="Inspiration: ${Number(c.inspiration || 0)}"><div class="v">${Number(c.inspiration) ? `<span class="insp-n">✦ ${Number(c.inspiration)}</span>` : '<span class="insp-none">✦</span>'}</div><div class="l">Inspiration</div></button>
+      <button class="card insp-card ${Number(c.inspiration) ? 'has' : ''}" data-a="inspire" data-insp-target aria-label="Inspiration: ${Number(c.inspiration || 0)}"><div class="v">${Number(c.inspiration) ? `<span class="insp-n"><i class="coin-mini"></i>${Number(c.inspiration)}</span>` : '<span class="insp-none"><i class="coin-mini off"></i></span>'}</div><div class="l">Inspiration</div></button>
     </div>
     <div class="section-title">Saving throws</div>
     <div class="list skills2">${AB.map((a) => `<button class="li tap" data-a="roll20" data-label="${ABN[a]} save" data-b="${s.saves[a].total}"><span class="prof-dot ${s.saves[a].prof ? 'p' : ''}"></span><span class="grow nm" style="text-align:left">${ABN[a]}</span><span class="bonus">${sign(s.saves[a].total)}</span></button>`).join('')}</div>
