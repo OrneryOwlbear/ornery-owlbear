@@ -345,17 +345,39 @@ input.switch:checked { background: var(--ember); } input.switch:checked::after {
 .m-scores span { display: block; font-size: 9.5px; color: var(--gold); letter-spacing: .1em; } .m-scores b { display: block; font-family: var(--serif); font-size: 16px; } .m-scores i { display: block; font-style: normal; font-size: 10.5px; color: var(--mute); }
 .mini-toks { display: inline-flex; gap: 3px; align-items: center; }
 .mini-toks .mt { width: 11px; height: 11px; border-radius: 50%; background: var(--line); display: inline-block; }
-.mini-toks .mt.on { background: radial-gradient(circle at 35% 30%, #fff6cf, #ffd86b 45%, #b47a1c); box-shadow: 0 0 6px rgba(255,216,107,.6); }
+.mini-toks .mt.on { width: 13px; height: 13px; background: url(../img/coin-star-sm.webp) center / 100% 100% no-repeat; box-shadow: 0 0 6px rgba(255,216,107,.55); }
 .feed { padding: 6px 12px; }
 .feed-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
 .feed-row:first-child { border-top: 0; }
 .feed-ic { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--bg2); color: var(--ink2); font-size: 14px; }
 .feed-ic.gold { color: var(--gold); background: rgba(217,178,106,.12); } .feed-ic.blood { color: #ff8b8b; background: rgba(209,75,75,.12); }
 .feed-ic.moss { color: #9dd398; background: rgba(111,174,106,.12); } .feed-ic.ember { color: var(--ember2); background: rgba(232,116,59,.14); }
-.give-coin { width: 110px; height: 110px; margin: 4px auto; filter: drop-shadow(0 8px 24px rgba(255,216,107,.35)); animation: coinIdle 4s ease-in-out infinite; }
-.give-coin.dim { filter: grayscale(.9) brightness(.6); animation: none; }
-.give-coin svg { width: 100%; height: 100%; }
-@keyframes coinIdle { 50% { transform: translateY(-4px) rotate(-4deg); } }
+.give-coin { width: 118px; height: 118px; margin: 6px auto; perspective: 520px; filter: drop-shadow(0 10px 22px rgba(255,190,80,.35)); }
+.give-coin .coin3d { --t: 8px; animation: coinIdle 7s ease-in-out infinite; }
+.give-coin.dim { filter: grayscale(.9) brightness(.55); }
+.give-coin.dim .coin3d { animation: none; transform: rotateY(-12deg); }
+/* gentle wobble, then a flip to show the owlbear side, and back */
+@keyframes coinIdle {
+  0%, 100% { transform: translateY(0) rotateY(-14deg); }
+  18% { transform: translateY(-5px) rotateY(14deg); }
+  34% { transform: translateY(0) rotateY(-14deg); }
+  50% { transform: translateY(-7px) rotateY(180deg); }
+  66% { transform: translateY(0) rotateY(166deg); }
+  82% { transform: translateY(-5px) rotateY(194deg); }
+  99.99% { transform: translateY(0) rotateY(346deg); }
+}
+
+/* ---------- The Inspiration coin (two faces + stacked metal edge) ---------- */
+.coin3d { --t: 12px; position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
+.coin3d > i { position: absolute; inset: 0; border-radius: 50%; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
+.coin-face { background: center / 100% 100% no-repeat; overflow: hidden; }
+.coin-front { background-image: url(../img/coin-star.webp); transform: translateZ(calc(var(--t) / 2)); }
+.coin-back { background-image: url(../img/coin-owlbear.webp); transform: rotateY(180deg) translateZ(calc(var(--t) / 2)); }
+.coin3d > .coin-edge { inset: 1.2%; -webkit-backface-visibility: visible; backface-visibility: visible;
+  background: linear-gradient(180deg, #ffe08a 0%, #d79a3a 22%, #8a5514 55%, #4a2a06 100%); transform: translateZ(calc(var(--k) * var(--t))); }
+.coin-mini { display: inline-block; width: 1.1em; height: 1.1em; border-radius: 50%; vertical-align: -.18em; margin-right: .2em;
+  background: url(../img/coin-star-sm.webp) center / 100% 100% no-repeat; filter: drop-shadow(0 0 5px rgba(255,216,107,.55)); }
+.coin-mini.off { margin-right: 0; filter: grayscale(1) brightness(.5); opacity: .75; }
 .btn.give-send { background: linear-gradient(180deg, #ffd86b, #e3a73a); border-color: #e3a73a; color: #2a1c06; }
 .btn.give-send svg { width: 18px; height: 18px; }
 
@@ -382,11 +404,19 @@ input.switch:checked { background: var(--ember); } input.switch:checked::after {
 .insp-stage { position: relative; text-align: center; padding: 24px 22px calc(24px + var(--safe-b)); width: min(440px, 100%); }
 .insp-kicker { font-size: 12px; letter-spacing: .26em; text-transform: uppercase; color: #ffe3a3; opacity: 0; animation: rise .5s .25s forwards; }
 .insp-coin-wrap { position: relative; width: 176px; height: 176px; margin: 14px auto 6px; perspective: 700px; transition: transform .55s cubic-bezier(.5,-.3,.7,1), opacity .55s; }
-.insp-coin { width: 100%; height: 100%; transform-style: preserve-3d; animation: coinDrop .9s cubic-bezier(.2,1.25,.45,1) both, coinSpin 3.2s .9s cubic-bezier(.3,0,.2,1) infinite; filter: drop-shadow(0 0 30px rgba(255,216,107,.7)); }
-.insp-coin svg { width: 100%; height: 100%; }
+.insp-coin-wrap::before { content: ''; position: absolute; inset: -34%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(255,220,120,.6), rgba(255,190,80,.22) 38%, transparent 64%); animation: breathe 3s ease-in-out infinite; }
+.insp-coin { width: 100%; height: 100%; transform-style: preserve-3d; animation: coinDrop .9s cubic-bezier(.2,1.25,.45,1) both, coinSpin 4.6s .9s ease-in-out infinite; }
+.insp-coin .coin3d { --t: 13px; }
+/* a glint that sweeps across whichever face is showing */
+.insp-coin .coin-face::after { content: ''; position: absolute; inset: 0; border-radius: 50%;
+  background: linear-gradient(115deg, transparent 38%, rgba(255,250,225,.5) 50%, transparent 62%) no-repeat; background-size: 260% 100%;
+  animation: coinGlint 2.3s 1s ease-in-out infinite; }
+@keyframes coinGlint { 0% { background-position: 130% 0; } 55%, 100% { background-position: -30% 0; } }
 .insp-shadow { position: absolute; left: 22%; right: 22%; bottom: -14px; height: 14px; border-radius: 50%; background: radial-gradient(rgba(0,0,0,.55), transparent 70%); animation: shadowIn .9s both; }
 @keyframes coinDrop { 0% { transform: translateY(-70vh) scale(.5) rotateY(0); opacity: 0; } 60% { opacity: 1; } 100% { transform: translateY(0) scale(1) rotateY(720deg); } }
-@keyframes coinSpin { 0% { transform: rotateY(0); } 40%, 100% { transform: rotateY(360deg); } }
+/* show the star, flip to the owlbear, hold, flip back */
+@keyframes coinSpin { 0%, 24% { transform: rotateY(0); } 40%, 70% { transform: rotateY(180deg); } 86%, 100% { transform: rotateY(360deg); } }
 @keyframes shadowIn { 0% { opacity: 0; transform: scaleX(.3); } 100% { opacity: 1; transform: none; } }
 .insp-title { font-family: var(--serif); font-size: clamp(44px, 13vw, 66px); line-height: 1; margin: 18px 0 4px; letter-spacing: .01em; }
 .insp-title span { display: inline-block; opacity: 0; transform: translateY(18px) scale(.8);
@@ -401,8 +431,8 @@ input.switch:checked { background: var(--ember); } input.switch:checked::after {
   opacity: 0; transform: rotate(-1.2deg); animation: rise .5s 1.45s forwards; }
 .insp-msg cite { display: block; margin-top: 6px; font-family: var(--sans); font-style: normal; font-size: 13px; color: #6b4a14; }
 .insp-tokens { display: flex; justify-content: center; gap: 8px; margin-top: 18px; opacity: 0; animation: rise .4s 1.65s forwards; }
-.insp-tokens .tok { width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,.08); border: 1px solid rgba(255,226,150,.25); }
-.insp-tokens .tok.on { background: radial-gradient(circle at 35% 30%, #fff6cf, #ffd86b 45%, #b47a1c); border-color: transparent; box-shadow: 0 0 10px rgba(255,216,107,.7); }
+.insp-tokens .tok { width: 22px; height: 22px; border-radius: 50%; background: rgba(255,255,255,.08); border: 1px solid rgba(255,226,150,.25); }
+.insp-tokens .tok.on { background: url(../img/coin-star-sm.webp) center / 100% 100% no-repeat; border-color: transparent; box-shadow: 0 0 12px rgba(255,216,107,.65); }
 .insp-tokens .tok.new { animation: tokNew 1s 1.9s cubic-bezier(.2,1.8,.4,1) both; }
 @keyframes tokNew { 0% { transform: scale(0); } 100% { transform: scale(1); } }
 .insp-hint { font-size: 13px; color: rgba(243,227,192,.75); margin-top: 10px; opacity: 0; animation: rise .4s 1.8s forwards; }
@@ -425,7 +455,7 @@ input.switch:checked { background: var(--ember); } input.switch:checked::after {
 .turn-flash.combat { background: radial-gradient(circle at 50% 45%, rgba(209,75,75,.95), rgba(120,24,24,.95) 55%, rgba(30,8,8,.97)); color: #fff0f0; }
 .turn-flash .tf-big { text-shadow: 0 4px 30px rgba(0,0,0,.25); }
 @media (prefers-reduced-motion: reduce) {
-  .insp-coin, .insp-rays, .insp-glow, .insp-title span, .give-coin, .auth-emblem, .combat-cta.live, .live-dot::before, .lvl-num { animation: none !important; opacity: 1 !important; transform: none !important; }
+  .insp-coin, .insp-rays, .insp-glow, .insp-title span, .give-coin .coin3d, .insp-coin .coin-face::after, .insp-coin-wrap::before, .auth-emblem, .combat-cta.live, .live-dot::before, .lvl-num { animation: none !important; opacity: 1 !important; transform: none !important; }
   .insp-kicker, .insp-for, .insp-msg, .insp-tokens, .insp-hint { animation: none; opacity: 1; }
 }
 .list > .li > svg, .li > svg:first-child { width: 22px; height: 22px; flex: none; color: var(--ink2); }
