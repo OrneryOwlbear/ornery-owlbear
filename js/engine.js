@@ -236,8 +236,19 @@
   // ------------------------------------------------------------------
   // COMPUTE: full derived sheet
   // ------------------------------------------------------------------
+  // Player-made entries (Sheet → "Custom"): features with optional uses/dice, and spells.
+  const customList = (ch, type) => (Array.isArray(ch.custom) ? ch.custom : []).filter((x) => x && x.type === type && x.name);
+  const cleanDice = (v) => { const t = String(v || '').replace(/\s+/g, '').replace(/[xX]/g, '×'); return /^[0-9d+\-×()]*(mod)?[0-9d+\-]*$/.test(t) ? t : ''; };
+
   function compute(ch) {
     const ctx = walk(ch);
+    for (const f of customList(ch, 'feature')) {
+      const uses = Math.max(0, Math.min(99, Number(f.uses) || 0));
+      const res = uses ? 'cust:' + f.id : undefined;
+      if (res) ctx.resources.push({ id: res, name: f.name, uses, recharge: f.recharge === 'short' ? 'short' : 'long' });
+      ctx.features.push({ name: f.name, desc: f.desc || '', act: ['action', 'bonus', 'reaction', 'other'].includes(f.act) ? f.act : undefined, res,
+        source: (f.source || '').trim() || 'Custom', custom: f.id, roll: cleanDice(f.dice) || undefined });
+    }
     const total = ch.levels.length;
     const L = Math.max(1, total);
     const pb = profBonus(L);
@@ -424,6 +435,20 @@
       addSpell(g.id, { cls: g.cls || '_other', source: g.source, always: true, castAbility: ab, attack: pb + mods[ab], dc: 8 + pb + mods[ab] });
     }
     for (const s of spellsOut) decorateSpell(s, L, mods);
+    for (const c of customList(ch, 'spell')) {
+      const k = casting.find((x) => x.ability === c.ability) || primaryCasting;
+      const ab = ABIL.includes(c.ability) ? c.ability : k ? k.ability : ['int', 'wis', 'cha'].reduce((b, a) => (mods[a] > mods[b] ? a : b), 'cha');
+      const lvl = Math.max(0, Math.min(9, Number(c.level) || 0));
+      const o = { id: 'cust-' + c.id, custom: c.id, cls: '_custom', source: 'Custom', name: c.name, level: lvl, school: c.school || '', time: c.time || 'action',
+        range: c.range || '', comp: c.comp || '', dur: c.dur || 'Instantaneous', conc: !!c.conc, ritual: !!c.ritual, classes: [], desc: c.desc || '',
+        castAbility: ab, attack: pb + mods[ab] + Number(ch.spellAtkBonus || 0), dc: 8 + pb + mods[ab] + Number(ch.spellDcBonus || 0) };
+      if (c.atk === 'melee' || c.atk === 'ranged') o.atk = c.atk;
+      if (ABIL.includes(c.save)) o.save = c.save;
+      const dmg = cleanDice(c.dmg); if (dmg) { o.dmg = dmg; o.dmgType = c.dmgType || ''; if (lvl === 0 && c.scale) o.scale = 'cantrip'; }
+      const heal = cleanDice(c.heal); if (heal && !dmg) { o.heal = heal; if (c.healMod === false) o.healNoMod = true; }
+      if (c.higher) o.higher = c.higher;
+      decorateSpell(o, L, mods); spellsOut.push(o);
+    }
 
     // ---- Weapon attacks
     const martialArts = eff.some((e) => e.martialArts);
@@ -479,7 +504,7 @@
 
     // ---- Actions
     const actions = { action: [], bonus: [], reaction: [], other: [] };
-    for (const f of ctx.features) if (f.act && actions[f.act]) actions[f.act].push({ name: f.name, desc: f.desc, res: f.res, source: f.source, roll: f.roll, breath: f.breath });
+    for (const f of ctx.features) if (f.act && actions[f.act]) actions[f.act].push({ name: f.name, desc: f.desc, res: f.res, source: f.source, roll: f.roll, breath: f.breath, custom: f.custom });
     // spells with casting times
     for (const s of spellsOut) {
       const t = s.time === 'action' ? 'action' : s.time === 'bonus' ? 'bonus' : s.time === 'reaction' ? 'reaction' : null;
@@ -538,7 +563,7 @@
       }
       s.dmgNow = d;
     }
-    if (s.heal) s.healNow = s.heal + sign(mods[s.castAbility] || 0);
+    if (s.heal) s.healNow = s.heal + (s.healNoMod ? '' : sign(mods[s.castAbility] || 0));
   }
 
   // Spells a caster class may choose from

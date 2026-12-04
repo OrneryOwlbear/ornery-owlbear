@@ -138,6 +138,7 @@
           <div class="small mute">${esc(sub || 'Not started')}</div></div>
           ${c.inspiration ? `<span class="pill gold" title="Inspiration"><i class="coin-mini"></i>${Number(c.inspiration)}</span>` : ''}
           <div class="center"><div class="serif" style="font-size:22px;font-weight:700">${s.total || '–'}</div><div class="tiny mute">LEVEL</div></div>
+          <button class="iconbtn char-del" data-a="delCharHome" data-id="${c.id}" aria-label="Delete ${esc(c.name || 'character')}" title="Delete"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button>
         </div>`; }).join('')}</div>` : `<div class="empty card">No characters yet. Tap <b>New character</b> to begin.</div>`}
       ${signed ? CU.homeCampaigns() : ''}
       <div class="section-title">At the table</div>
@@ -463,6 +464,12 @@
     </div>`;
   }
 
+  function customCtl(f, s) {
+    const r = f.res && s.resources.find((x) => x.id === f.res);
+    return `<div class="row wrap" style="margin-top:8px;gap:8px">${r ? `<span class="small mute">${r.max - r.used}/${r.max} uses</span>${resourceCtl(r)}` : ''}<span class="grow"></span>
+      ${f.roll ? `<button class="btn sm" data-a="rollDmg" data-label="${esc(f.name)}" data-x="${esc(f.roll)}" data-m="0" data-t="">Roll ${esc(f.roll)}</button>` : ''}
+      ${S.view === 'peek' ? '' : `<button class="btn sm" data-a="custEdit" data-id="${esc(f.custom)}">Edit</button>`}</div>`;
+  }
   function resourceCtl(r) {
     if (r.pool) return `<div class="counter"><button data-a="res" data-id="${r.id}" data-d="1">−</button><span class="n">${r.max - r.used}<span class="small mute">/${r.max}</span></span><button data-a="res" data-id="${r.id}" data-d="-1">+</button></div>`;
     return `<div class="pips">${Array.from({ length: r.max }, (_, i) => `<button class="pip ${i < r.used ? 'used' : ''}" data-a="resPip" data-id="${r.id}" data-i="${i}"></button>`).join('')}</div>`;
@@ -472,8 +479,8 @@
     const resById = Object.fromEntries(s.resources.map((r) => [r.id, r]));
     const actItem = (a) => {
       const r = a.res && resById[a.res];
-      const key = a.spell ? `data-a="spellInfo" data-id="${a.id}" data-cls="${a.cls}"` : `data-a="featInfo" data-name="${esc(a.name)}"`;
-      return `<div class="li tap" ${key} style="display:block"><div class="row"><b class="grow">${esc(a.name)}</b>${a.spell ? `<span class="pill violet">${a.level ? ORD(a.level) + ' spell' : 'Cantrip'}</span>` : ''}${r ? `<span class="pill ember">${r.max - r.used}/${r.max} ${esc(r.name.split(' (')[0])}</span>` : ''}</div><div class="feat-desc clamp">${esc(a.desc)}</div></div>`;
+      const key = a.spell ? `data-a="spellInfo" data-id="${a.id}" data-cls="${a.cls}"` : `data-a="featInfo" data-name="${esc(a.name)}"${a.custom ? ` data-cid="${esc(a.custom)}"` : ''}`;
+      return `<div class="li tap" ${key} style="display:block"><div class="row"><b class="grow">${esc(a.name)}</b>${a.spell ? `<span class="pill violet">${a.level ? ORD(a.level) + ' spell' : 'Cantrip'}</span>` : ''}${a.custom && a.roll ? `<span class="pill">${esc(a.roll)}</span>` : ''}${r ? `<span class="pill ember">${r.max - r.used}/${r.max} ${esc(r.name.split(' (')[0])}</span>` : ''}</div><div class="feat-desc clamp">${esc(plain(a.desc))}</div></div>`;
     };
     const basic = {
       action: [['Attack', 'Attack with a weapon or Unarmed Strike.'], ['Dash', 'Extra movement equal to your Speed.'], ['Disengage', 'Your movement doesn\'t provoke Opportunity Attacks.'], ['Dodge', 'Attacks against you have Disadvantage; Advantage on Dex saves.'], ['Help', 'Give an ally Advantage on a check or attack.'], ['Hide', 'DC 15 Dexterity (Stealth) check to become Invisible.'], ['Influence', 'Persuade, deceive or intimidate a creature.'], ['Magic', 'Cast a spell, use a magic item or magical feature.'], ['Ready', 'Prepare an action with a trigger.'], ['Search', 'Wisdom check: Insight, Medicine, Perception or Survival.'], ['Study', 'Intelligence check: Arcana, History, Investigation, Nature or Religion.'], ['Utilize', 'Use a nonmagical object.']],
@@ -505,7 +512,8 @@
         <button class="rollbox" data-a="rollDmg" data-label="${esc(x.name)}" data-x="${esc(x.dmgNow || x.healNow)}" data-m="0" data-t="${esc(x.dmgType || 'healing')}"><div class="v" style="font-size:14px">${esc(x.dmgNow || x.healNow)}</div><div class="l">${x.healNow ? 'Heal' : 'Damage'}</div></button>
       </div>`).join('')}
     </div>
-    ${sect('action', 'Actions')}${sect('bonus', 'Bonus actions')}${sect('reaction', 'Reactions')}${sect('other', 'Other')}`;
+    ${sect('action', 'Actions')}${sect('bonus', 'Bonus actions')}${sect('reaction', 'Reactions')}${sect('other', 'Other')}
+    ${S.view === 'peek' ? '' : `<button class="btn block custom-add" data-a="custNew" data-t="feature" data-act="action">${I.plus} Add a custom action or ability</button>`}`;
   }
 
   function tSpells(c, s) {
@@ -526,23 +534,43 @@
     ${levels.map((l) => `<div class="section-title">${l === 99 ? 'Other' : l === 0 ? 'Cantrips' : ORD(l) + ' level'}</div><div class="list">${list.filter((x) => (typeof x.level === 'number' ? x.level : 99) === l).map((x) => `
       <div class="spell-row tap" data-a="spellInfo" data-id="${x.id}" data-cls="${x.cls}">
         <div class="lvl ${x.level === 0 ? 'c' : ''}">${x.level === 0 ? 'C' : x.level}</div>
-        <div class="grow"><div><b>${esc(x.name)}</b>${x.always ? ' <span class="pill gold">Always</span>' : ''}${x.missing ? ' <span class="pill blood">Missing</span>' : ''}</div>
+        <div class="grow"><div><b>${esc(x.name)}</b>${x.always ? ' <span class="pill gold">Always</span>' : ''}${x.custom ? ' <span class="pill violet">Custom</span>' : ''}${x.missing ? ' <span class="pill blood">Missing</span>' : ''}</div>
         <div class="spell-meta">${esc(TIME[x.time] || x.time || '')}${x.range ? ' · ' + esc(x.range) : ''}${x.conc ? ' · <span style="color:var(--sky)">Conc.</span>' : ''}${x.ritual ? ' · Ritual' : ''}${x.always && x.source ? ' · ' + esc(x.source) : ''}</div></div>
         ${x.dmgNow ? `<span class="pill ember">${esc(x.dmgNow)}</span>` : x.healNow ? `<span class="pill moss">${esc(x.healNow)}</span>` : x.save ? `<span class="pill">${x.save.toUpperCase()} ${x.dc}</span>` : ''}
-      </div>`).join('')}</div>`).join('') || '<div class="empty">No spells yet. Tap <b>Manage spells</b>.</div>'}`;
+      </div>`).join('')}</div>`).join('') || '<div class="empty">No spells yet. Tap <b>Manage spells</b>.</div>'}
+    ${S.view === 'peek' ? '' : `<button class="btn block custom-add" data-a="custNew" data-t="spell">${I.plus} Add a spell from another book</button>`}`;
   }
 
   function tFeatures(c, s) {
     const groups = {};
     for (const f of s.features) { const g = f.feat ? 'Feats' : f.source; (groups[g] = groups[g] || []).push(f); }
     return `
-    <div class="row" style="margin-top:12px"><span class="grow small mute">${s.features.length} features</span><button class="btn sm" data-a="choices" data-all="1">Edit all choices</button></div>
+    <div class="row" style="margin-top:12px"><span class="grow small mute">${s.features.length} features</span>${S.view === 'peek' ? '' : `<button class="btn sm" data-a="custNew" data-t="feature">${I.plus} Custom</button>`}<button class="btn sm" data-a="choices" data-all="1">Edit all choices</button></div>
     ${s.columns.length ? `<div class="row wrap" style="margin-top:10px">${s.columns.map((k) => `<span class="pill gold">${esc(k.name)}: <b>${esc(k.value)}</b></span>`).join('')}</div>` : ''}
     ${Object.entries(groups).map(([g, fs]) => `<div class="section-title">${esc(g)}</div><div class="list">${fs.map((f) => `
-      <details class="li" style="display:block${f.sub ? ';padding-left:28px' : ''}"><summary class="row"><b class="grow">${esc(f.name)}</b>${f.level && !f.feat ? `<span class="pill">Lv ${f.level}</span>` : ''}${f.act ? `<span class="pill ember">${esc(TIME[f.act] || 'Special')}</span>` : ''}</summary>
-      <div class="feat-desc">${esc(f.desc)}</div></details>`).join('')}</div>`).join('')}`;
+      <details class="li" style="display:block${f.sub ? ';padding-left:28px' : ''}"><summary class="row"><b class="grow">${esc(f.name)}</b>${f.custom ? '<span class="pill violet">Custom</span>' : ''}${f.level && !f.feat ? `<span class="pill">Lv ${f.level}</span>` : ''}${f.act ? `<span class="pill ember">${esc(TIME[f.act] || 'Special')}</span>` : ''}</summary>
+      ${f.custom ? `<div class="rules feat-desc">${rich(f.desc) || '<p class="mute">No description.</p>'}</div>${customCtl(f, s)}` : `<div class="feat-desc">${esc(f.desc)}</div>`}</details>`).join('')}</div>`).join('')}
+    ${S.view === 'peek' ? '' : `<button class="btn block custom-add" data-a="custNew" data-t="feature">${I.plus} Add a feature, feat or ability from another book</button>`}`;
   }
 
+  function customItemForm(m) {
+    const ck = m.ck || 'item'; const d = m.d || (m.d = {});
+    const v = (k) => esc(d[k] || '');
+    const seg = (f, opts) => `<div class="seg">${opts.map(([v, n]) => `<button class="${(m[f] || opts[0][0]) === v ? 'on' : ''}" data-a="cwSet" data-f="${f}" data-v="${v}">${n}</button>`).join('')}</div>`;
+    return `<div class="stack-s" style="margin-top:12px">
+      <div class="seg">${[['item', 'Item'], ['weapon', 'Weapon']].map(([k, n]) => `<button class="${ck === k ? 'on' : ''}" data-a="ciKind" data-k="${k}">${n}</button>`).join('')}</div>
+      <input id="ciName" data-cb="name" value="${v('name')}" placeholder="${ck === 'weapon' ? 'Weapon name, e.g. Moonblade' : 'Item name'}" maxlength="60">
+      ${ck === 'weapon' ? `
+      <div class="grid2"><div><label class="small mute">Damage dice</label><input id="cwDmg" data-cb="dmg" value="${v('dmg')}" placeholder="1d8" autocapitalize="off" autocomplete="off"></div>
+        <div><label class="small mute">Damage type</label><select id="cwType" data-cb="type">${['slashing', 'piercing', 'bludgeoning'].concat(DMG_TYPES.filter((t) => !['slashing', 'piercing', 'bludgeoning'].includes(t))).map((t) => `<option value="${t}" ${d.type === t ? 'selected' : ''}>${E.titleCase(t)}</option>`).join('')}</select></div></div>
+      ${seg('cwRange', [['melee', 'Melee'], ['ranged', 'Ranged']])}${seg('cwCat', [['martial', 'Martial'], ['simple', 'Simple']])}
+      <div class="row wrap" style="gap:10px">${['finesse', 'light', 'heavy', 'reach', 'thrown', 'two-handed', 'loading'].map((p) => `<label class="row small"><input type="checkbox" style="width:auto" data-cwp="${p}" data-cb="p_${p}" data-bool="1" ${d['p_' + p] ? 'checked' : ''}> ${E.titleCase(p)}</label>`).join('')}</div>
+      <div class="grid2"><div><label class="small mute">Range (ranged/thrown)</label><input id="cwRange" data-cb="range" value="${v('range')}" placeholder="e.g. 80/320"></div>
+        <div><label class="small mute">Two-handed dice (versatile)</label><input id="cwVers" data-cb="vers" value="${v('vers')}" placeholder="e.g. 1d10" autocapitalize="off"></div></div>
+      <p class="tiny mute">Add a magic bonus (+1, +2…) after adding: tap the weapon in your inventory.</p>` : ''}
+      <textarea id="ciNotes" data-cb="notes" placeholder="${ck === 'weapon' ? 'Special properties, in your own words' : 'Description / properties'}">${v('notes')}</textarea>
+      <button class="btn primary block" data-a="addCustom">Add ${ck === 'weapon' ? 'weapon' : 'item'}</button></div>`;
+  }
   function inventoryList(c, s) {
     const inv = c.inventory || [];
     if (!inv.length) return '<div class="empty card">No items yet.</div>';
@@ -577,6 +605,59 @@
       <div class="grid2"><button class="btn" data-a="export">Export .json</button><button class="btn" data-a="duplicate">Duplicate</button></div>
       <button class="btn danger block" data-a="deleteChar">Delete character</button>
     </div>`;
+  }
+
+
+  // ------------------------------------------------------------------
+  // CUSTOM ENTRIES (features, feats, subclass abilities, spells)
+  // ------------------------------------------------------------------
+  const ABL3 = [['int', 'Int'], ['wis', 'Wis'], ['cha', 'Cha']];
+  const DMG_TYPES = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder'];
+  function viewCustom(m, c, s) {
+    const d = m.d; const kind = d.type;
+    const seg = (field, opts, act = 'custSet') => `<div class="seg wrap">${opts.map(([v, n]) => `<button class="${String(d[field] ?? '') === String(v) ? 'on' : ''}" data-a="${act}" data-f="${field}" data-v="${esc(v)}">${n}</button>`).join('')}</div>`;
+    const inp = (field, ph, x = '') => `<input value="${esc(d[field] ?? '')}" data-cb="${field}" placeholder="${esc(ph)}" ${x}>`;
+    const lab = (t, hint) => `<label class="small mute">${t}${hint ? ` <span class="tiny">· ${hint}</span>` : ''}</label>`;
+    const chk = (field, t) => `<label class="row small"><input type="checkbox" style="width:auto" ${d[field] ? 'checked' : ''} data-cb="${field}" data-bool="1"> ${t}</label>`;
+    const head = m.edit ? '' : `<div class="seg">${[['feature', 'Feature / feat / action'], ['spell', 'Spell']].map(([v, n]) => `<button class="${kind === v ? 'on' : ''}" data-a="custKind" data-v="${v}">${n}</button>`).join('')}</div>`;
+    let body;
+    if (kind === 'spell') {
+      const longer = !['action', 'bonus', 'reaction'].includes(d.time);
+      body = `
+        ${lab('Spell name')}${inp('name', 'e.g. Tasha\'s Mind Whip', 'maxlength="60"')}
+        <div class="grid2"><div>${lab('Level')}<select data-cb="level">${Array.from({ length: 10 }, (_, i) => `<option value="${i}" ${Number(d.level) === i ? 'selected' : ''}>${i ? ORD(i) + ' level' : 'Cantrip'}</option>`).join('')}</select></div>
+          <div>${lab('School', 'optional')}${inp('school', 'e.g. Enchantment')}</div></div>
+        ${lab('Casting time')}${seg('time', [['action', 'Action'], ['bonus', 'Bonus'], ['reaction', 'Reaction'], [longer ? d.time : '1 minute', 'Longer']])}
+        ${longer ? inp('time', 'e.g. 1 minute') : ''}
+        <div class="grid2"><div>${lab('Range')}${inp('range', 'e.g. 60 ft')}</div><div>${lab('Duration')}${inp('dur', 'e.g. 1 minute')}</div></div>
+        ${lab('Components', 'optional')}${inp('comp', 'V, S, M')}
+        <div class="row">${chk('conc', 'Concentration')}${chk('ritual', 'Ritual')}</div>
+        <div class="section-title">Rolls</div>
+        ${seg('roll', [['', 'None'], ['attack', 'Spell attack'], ['save', 'Saving throw']], 'custRoll')}
+        ${d.roll === 'attack' ? seg('atk', [['ranged', 'Ranged'], ['melee', 'Melee']]) : ''}
+        ${d.roll === 'save' ? `${lab('Targets make a')}<select data-cb="save">${AB.map((a) => `<option value="${a}" ${d.save === a ? 'selected' : ''}>${ABN[a]} save</option>`).join('')}</select>` : ''}
+        <div class="grid2"><div>${lab('Damage dice', 'e.g. 3d6')}${inp('dmg', 'none', 'autocapitalize="off" autocomplete="off"')}</div>
+          <div>${lab('Damage type')}<select data-cb="dmgType"><option value="">—</option>${DMG_TYPES.map((t) => `<option value="${t}" ${d.dmgType === t ? 'selected' : ''}>${E.titleCase(t)}</option>`).join('')}<option value="chosen" ${d.dmgType === 'chosen' ? 'selected' : ''}>Your choice</option></select></div></div>
+        ${Number(d.level) === 0 ? chk('scale', 'Damage grows at levels 5, 11 and 17 (like most cantrips)') : ''}
+        <div class="grid2"><div>${lab('Healing dice', 'e.g. 2d8')}${inp('heal', 'none', 'autocapitalize="off" autocomplete="off"')}</div>
+          <div>${lab('Cast with')}<select data-cb="ability"><option value="">Your class's ability</option>${ABL3.map(([a, n]) => `<option value="${a}" ${d.ability === a ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
+        ${chk('healMod', 'Add your spellcasting modifier to healing')}
+        <div class="section-title">Text</div>
+        ${lab('What it does', 'your own short summary')}<textarea data-cb="desc" rows="5" placeholder="A short summary in your own words.">${esc(d.desc || '')}</textarea>
+        ${lab('At higher levels', 'optional')}${inp('higher', 'e.g. +1d6 per slot level above 1st')}`;
+    } else {
+      body = `
+        ${lab('Name')}${inp('name', 'e.g. Superiority Dice, Telekinetic', 'maxlength="60"')}
+        ${lab('Where it comes from', 'groups it on the Features tab')}${inp('source', 'e.g. Battle Master (Fighter 3), Feat, Magic item')}
+        ${lab('When you use it')}${seg('act', [['', 'Passive'], ['action', 'Action'], ['bonus', 'Bonus'], ['reaction', 'Reaction'], ['other', 'Other']])}
+        <div class="grid2"><div>${lab('Uses', '0 = no limit')}<input type="number" inputmode="numeric" min="0" max="99" value="${Number(d.uses) || 0}" data-cb="uses"></div>
+          <div>${lab('Dice to roll', 'optional')}${inp('dice', 'e.g. 1d8 or 2d6+3', 'autocapitalize="off" autocomplete="off"')}</div></div>
+        ${lab('Uses come back after a')}${seg('recharge', [['short', 'Short or Long Rest'], ['long', 'Long Rest']])}
+        ${lab('What it does', 'your own short summary')}<textarea data-cb="desc" rows="6" placeholder="A short summary in your own words. Start lines with - for a list.">${esc(d.desc || '')}</textarea>`;
+    }
+    return shell(m.edit ? 'Edit custom ' + (kind === 'spell' ? 'spell' : 'entry') : 'Add your own', `<div class="stack-s">${head}
+      ${m.edit ? '' : `<p class="small mute">For things from other books your table uses. They work like everything else on the sheet: rolls, uses and rests.</p>`}${body}</div>`,
+      `${m.edit ? `<button class="btn danger" data-a="custDel" data-id="${esc(d.id)}">Delete</button>` : ''}<button class="btn primary grow" data-a="custSave">${m.edit ? 'Save' : 'Add to sheet'}</button>`, { full: true });
   }
 
   // ------------------------------------------------------------------
@@ -617,6 +698,7 @@
         <div class="li tap" data-a="levelDown"><b class="grow">Remove last level</b><span class="small mute">${s.total ? 'Level ' + s.total + ' → ' + (s.total - 1) : ''}</span></div>
         <div class="li tap" data-a="export"><b class="grow">Export .json</b></div>
         <div class="li tap" data-a="go" data-view="content"><b class="grow">Content library</b></div>
+        <div class="li tap" data-a="deleteChar" style="color:#ff8b8b"><b class="grow">Delete character</b><span class="small mute">${esc(c.name || 'Unnamed')}</span></div>
       </div>`);
       case 'choices': {
         const list = m.all ? s.choices : s.pending;
@@ -631,13 +713,14 @@
           <div class="stack-s">${allowed.map((w) => `<div class="card tight pick row ${sel.includes(w.id) ? 'on' : ''}" data-a="mastery" data-id="${w.id}"><div class="grow"><b>${esc(w.name)}</b> <span class="pill gold">${E.titleCase(w.mastery)}</span><div class="small mute">${esc(E.DB.masteryDesc[w.mastery] || '')}</div></div><div class="check"></div></div>`).join('')}</div>`,
           `<button class="btn primary block" data-a="close">Done · ${sel.length}/${s.masteryMax}</button>`, { full: true });
       }
+      case 'custom': return viewCustom(m, c, s);
       case 'additem': {
         const q = (m.q || '').toLowerCase(); const cat = m.cat || 'weapon';
         const src = cat === 'weapon' ? E.DB.weapons : cat === 'armor' ? E.DB.armor : E.DB.gear;
         const items = src.filter((x) => !q || x.name.toLowerCase().includes(q));
         return shell('Add item', `
           <div class="seg">${[['weapon', 'Weapons'], ['armor', 'Armor'], ['gear', 'Gear'], ['custom', 'Custom']].map(([k, n]) => `<button class="${cat === k ? 'on' : ''}" data-a="itemCat" data-k="${k}">${n}</button>`).join('')}</div>
-          ${cat === 'custom' ? `<div class="stack-s" style="margin-top:12px"><input id="ciName" placeholder="Item name"><textarea id="ciNotes" placeholder="Description / properties"></textarea><button class="btn primary block" data-a="addCustom">Add item</button></div>` : `
+          ${cat === 'custom' ? customItemForm(m) : `
           <div class="search" style="margin-top:10px">${I.search}<input id="itemQ" value="${esc(m.q || '')}" placeholder="Search" data-live="itemQ"></div>
           <div class="list" style="margin-top:10px">${items.map((x) => `<div class="li tap" data-a="addRef" data-id="${x.id}"><div class="grow"><b>${esc(x.name)}</b><div class="small mute">${x.kind === 'weapon' ? `${x.dmg} ${x.type} · ${E.titleCase(x.cat)} · ${E.titleCase(x.mastery)}` : x.kind === 'armor' ? `AC ${x.ac} · ${E.titleCase(x.cat)}` : x.kind === 'shield' ? '+2 AC' : ''}</div></div>${I.plus}</div>`).join('')}</div>`}`,
           null, { full: true });
@@ -648,6 +731,7 @@
         return shell(esc(it.name || d.name), `<div class="stack-s">
           ${d.kind === 'weapon' ? `<div class="card small kv"><span class="k">Damage</span><span>${d.dmg} ${d.type}${d.versatile ? ` (${d.versatile} two-handed)` : ''}</span><span class="k">Properties</span><span>${(d.props || []).map(E.titleCase).join(', ') || '—'}${d.range ? ` (${d.range})` : ''}</span><span class="k">Mastery</span><span>${esc(E.DB.masteryDesc[d.mastery] || d.mastery || '—')}</span></div>` : ''}
           <label class="small mute">Name</label><input value="${esc(it.name || d.name)}" data-ibind="name" data-u="${it.uid}">
+          ${it.custom && d.kind === 'weapon' ? `<div class="grid2"><div><label class="small mute">Damage dice</label><input value="${esc(it.dmg || '')}" data-ibind="dmg" data-u="${it.uid}" autocapitalize="off"></div><div><label class="small mute">Damage type</label><input value="${esc(it.type || '')}" data-ibind="type" data-u="${it.uid}" autocapitalize="off"></div></div>` : ''}
           <div class="grid2"><div><label class="small mute">Quantity</label><input type="number" inputmode="numeric" value="${it.qty || 1}" data-ibind="qty" data-num="1" data-u="${it.uid}"></div>
           <div><label class="small mute">Magic bonus (+X)</label><input type="number" inputmode="numeric" value="${it.bonus || 0}" data-ibind="bonus" data-num="1" data-u="${it.uid}"></div></div>
           ${d.kind !== 'weapon' && d.kind !== 'armor' && d.kind !== 'shield' ? `<div><label class="small mute">AC bonus while equipped (e.g. Ring of Protection)</label><input type="number" inputmode="numeric" value="${it.acBonus || 0}" data-ibind="acBonus" data-num="1" data-u="${it.uid}"></div><label class="row small"><input type="checkbox" style="width:auto" ${it.equippable ? 'checked' : ''} data-ibind="equippable" data-bool="1" data-u="${it.uid}"> Can be equipped/worn</label>` : ''}
@@ -742,13 +826,41 @@
       `<button class="btn primary block" data-a="close">Done · ${sel.length}/${limit}</button>`, { full: true });
   }
 
+  const plain = (t) => String(t || '').replace(/\*+/g, '').replace(/\n\s*[-•]\s*/g, ' · ').replace(/\s*\n+\s*/g, ' ').replace(/\|/g, ' ').trim();
+  // Rules text: paragraphs, **bold**, *italic*, "- " lists and | tables | (SRD text uses all of these)
+  function rich(t) {
+    const inl = (v) => esc(v).replace(/\*\*\*(.+?)\*\*\*/g, '<b><i>$1</i></b>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*([^*\s][^*]*?)\*/g, '<i>$1</i>');
+    const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+    const out = []; let para = [], list = [], table = [];
+    const flush = () => {
+      if (para.length) { out.push(`<p>${para.map(inl).join('<br>')}</p>`); para = []; }
+      if (list.length) { out.push(`<ul>${list.map((l) => `<li>${inl(l)}</li>`).join('')}</ul>`); list = []; }
+      if (table.length) {
+        const rows = table.map(cells); const sep = rows.length > 1 && rows[1].every((c) => /^:?-+:?$/.test(c));
+        const head = sep ? `<thead><tr>${rows[0].map((c) => `<th>${inl(c)}</th>`).join('')}</tr></thead>` : '';
+        const body = (sep ? rows.slice(2) : rows).map((r) => `<tr>${r.map((c) => `<td>${inl(c)}</td>`).join('')}</tr>`).join('');
+        out.push(`<div class="rules-table"><table>${head}<tbody>${body}</tbody></table></div>`); table = [];
+      }
+    };
+    for (const line of String(t || '').split('\n')) {
+      const l = line.trim();
+      if (!l) { flush(); continue; }
+      if (l.startsWith('|')) { if (para.length || list.length) { const tb = table; table = []; flush(); table = tb; } table.push(l); continue; }
+      if (/^[-•]\s/.test(l)) { if (para.length || table.length) { const ls = list; list = []; flush(); list = ls; } list.push(l.replace(/^[-•]\s+/, '')); continue; }
+      if (table.length || list.length) flush();
+      para.push(l);
+    }
+    flush();
+    return out.join('');
+  }
+
   function spellDetailBody(x, s) {
     return `<div class="row wrap">${x.conc ? '<span class="pill sky">Concentration</span>' : ''}${x.ritual ? '<span class="pill">Ritual</span>' : ''}${x.always ? `<span class="pill gold">Always prepared · ${esc(x.source || '')}</span>` : ''}</div>
       <div class="card kv" style="margin-top:10px"><span class="k">Casting time</span><span>${esc(TIME[x.time] || x.time || '—')}</span><span class="k">Range</span><span>${esc(x.range || '—')}</span><span class="k">Components</span><span>${esc(x.comp || '—')}</span><span class="k">Duration</span><span>${x.conc ? 'Concentration, ' : ''}${esc(x.dur || '—')}</span>
       ${x.atk && x.attack != null ? `<span class="k">Attack</span><span>${sign(x.attack)} (${x.atk})</span>` : ''}${x.save && x.dc ? `<span class="k">Save</span><span>${ABN[x.save]} DC ${x.dc}</span>` : ''}
       ${x.dmgNow || x.dmg ? `<span class="k">Damage</span><span>${esc(x.dmgNow || x.dmg)} ${esc(x.dmgType || '')}${x.beams > 1 ? ` × ${x.beams} beams` : ''}</span>` : ''}${x.healNow ? `<span class="k">Healing</span><span>${esc(x.healNow)}</span>` : ''}
-      <span class="k">Classes</span><span>${(x.classes || []).map(E.titleCase).join(', ')}</span></div>
-      <p style="margin-top:12px">${esc(x.desc)}</p>${x.higher ? `<p class="small"><b>At higher levels.</b> <span class="mute">${esc(x.higher)}</span></p>` : ''}`;
+      ${(x.classes || []).length ? `<span class="k">Classes</span><span>${x.classes.map(E.titleCase).join(', ')}</span>` : ''}</div>
+      <div class="rules" style="margin-top:12px">${rich(x.text || x.desc)}</div>${x.higher ? `<p class="small"><b>At higher levels.</b> <span class="mute">${esc(x.higher)}</span></p>` : ''}`;
   }
 
   function viewToast(t) {
@@ -867,21 +979,50 @@
       const foot = d.preview ? '' : [
         x.level > 0 ? `<button class="btn primary grow" data-a="cast" data-id="${x.id}" data-cls="${x.cls}">Cast</button>` : '',
         x.atk && x.attack != null ? `<button class="btn grow" data-a="roll20" data-label="${esc(x.name)} attack" data-b="${x.attack}">Attack ${sign(x.attack)}</button>` : '',
-        x.dmgNow || x.healNow ? `<button class="btn grow" data-a="rollDmg" data-label="${esc(x.name)}" data-x="${esc(x.dmgNow || x.healNow)}" data-m="0" data-t="${esc(x.dmgType || 'healing')}">Roll ${esc(x.dmgNow || x.healNow)}</button>` : ''].join('');
+        x.dmgNow || x.healNow ? `<button class="btn grow" data-a="rollDmg" data-label="${esc(x.name)}" data-x="${esc(x.dmgNow || x.healNow)}" data-m="0" data-t="${esc(x.dmgType || 'healing')}">Roll ${esc(x.dmgNow || x.healNow)}</button>` : '',
+        x.custom && S.view !== 'peek' ? `<button class="btn" data-a="custEdit" data-id="${esc(x.custom)}">Edit</button>` : ''].join('');
       if (S.modal && S.modal.type === 'spellpick') { S.prevModal = S.modal; }
       openModal({ type: 'detail', title: x.name, sub: `${x.level === 0 ? 'Cantrip' : ORD(x.level) + '-level'} ${esc(x.school || '')}`, body: spellDetailBody(x, s), foot: foot || (S.prevModal ? '<button class="btn block" data-a="backModal">Back</button>' : '') });
     },
     backModal: () => { S.modal = S.prevModal; S.prevModal = null; render(); },
     cast: (d) => openModal({ type: 'cast', id: d.id, cls: d.cls }),
     castSlot: (d) => {
-      const c = ch(); const sp = E.DB.idx.spells[d.id] || { name: d.id };
+      const c = ch(); const sp = E.DB.idx.spells[d.id] || sheet.spells.find((x) => x.id === d.id) || { name: d.id };
       if (d.l === 'pact') c.pactUsed = (c.pactUsed || 0) + 1; else if (d.l !== 'free') c.slotsUsed[d.l] = (c.slotsUsed[d.l] || 0) + 1;
       S.modal = null; save(); flash(`Cast ${sp.name}${d.l === 'free' ? '' : d.l === 'pact' ? ' with a Pact slot' : ` at ${ORD(Number(d.l))} level`}.${sp.conc ? ' Concentrating.' : ''}`);
     },
-    featInfo: (d) => { const f = sheet.features.find((x) => x.name === d.name); if (!f) return; const r = f.res && sheet.resources.find((x) => x.id === f.res);
-      openModal({ type: 'detail', title: f.name, sub: esc(f.source || ''), body: `<p>${esc(f.desc)}</p>${r ? `<div class="card row"><div class="grow"><b>${esc(r.name)}</b><div class="small mute">${r.max - r.used}/${r.max} left</div></div>${resourceCtl(r)}</div>` : ''}`,
-        foot: r ? `<button class="btn primary block" data-a="useRes" data-id="${r.id}">Use ${esc(f.name)}</button>` : '' }); },
+    featInfo: (d) => { const f = (d.cid && sheet.features.find((x) => x.custom === d.cid)) || sheet.features.find((x) => x.name === d.name); if (!f) return; const r = f.res && sheet.resources.find((x) => x.id === f.res);
+      const foot = [f.custom && S.view !== 'peek' ? `<button class="btn" data-a="custEdit" data-id="${esc(f.custom)}">Edit</button>` : '',
+        f.roll ? `<button class="btn grow" data-a="rollDmg" data-label="${esc(f.name)}" data-x="${esc(f.roll)}" data-m="0" data-t="">Roll ${esc(f.roll)}</button>` : '',
+        r ? `<button class="btn primary grow" data-a="useRes" data-id="${r.id}">Use ${esc(f.name)}</button>` : ''].join('');
+      openModal({ type: 'detail', title: f.name, sub: esc(f.source || ''), body: `${f.custom ? `<div class="rules">${rich(f.desc)}</div>` : `<p>${esc(f.desc)}</p>`}${r ? `<div class="card row"><div class="grow"><b>${esc(r.name)}</b><div class="small mute">${r.max - r.used}/${r.max} left</div></div>${resourceCtl(r)}</div>` : ''}`, foot }); },
     useRes: (d) => { const c = ch(); const r = sheet.resources.find((x) => x.id === d.id); if (r.used >= r.max) return flash('No uses left.'); c.used[d.id] = (c.used[d.id] || 0) + 1; S.modal = null; save(); flash(`${r.name}: ${r.max - r.used - 1} left.`); },
+    custNew: (d) => openModal({ type: 'custom', d: d.t === 'spell'
+      ? { type: 'spell', id: uid(), level: 1, time: 'action', range: '', dur: 'Instantaneous', roll: '', atk: 'ranged', save: 'dex', healMod: true, scale: true }
+      : { type: 'feature', id: uid(), act: d.act || '', uses: 0, recharge: 'long', source: '' } }),
+    custKind: (d) => { const n = S.modal.d.name; A.custNew({ t: d.v }); S.modal.d.name = n || ''; },
+    custEdit: (d) => { const x = (ch().custom || []).find((y) => y.id === d.id); if (!x) return; const dd = JSON.parse(JSON.stringify(x)); if (dd.type === 'spell') { dd.roll = dd.atk ? 'attack' : dd.save ? 'save' : ''; if (!dd.atk) dd.atk = 'ranged'; if (!dd.save) dd.save = 'dex'; dd.healMod = dd.healMod !== false; }
+      S.prevModal = null; openModal({ type: 'custom', edit: true, d: dd }); },
+    custSet: (d) => { S.modal.d[d.f] = d.v; render(); },
+    custRoll: (d) => { S.modal.d.roll = d.v; render(); },
+    custSave: () => {
+      const c = ch(); const d = Object.assign({}, S.modal.d); d.name = String(d.name || '').trim().slice(0, 60);
+      if (!d.name) return flash('Give it a name first.');
+      const diceOk = (v) => !v || /^\s*\d*d\d+(\s*[+\-]\s*\d+)?\s*$|^\s*\d+\s*$/i.test(v);
+      if (d.type === 'spell') {
+        if (!diceOk(d.dmg)) return flash('Damage dice look like 2d6 or 1d8+2.'); if (!diceOk(d.heal)) return flash('Healing dice look like 2d8.');
+        if (d.roll !== 'attack') delete d.atk; if (d.roll !== 'save') delete d.save; delete d.roll;
+        d.level = Number(d.level) || 0; d.healMod = d.healMod !== false && d.healMod !== 'false';
+      } else {
+        if (!diceOk(d.dice)) return flash('Dice look like 1d8 or 2d6+3.');
+        d.uses = Math.max(0, Math.min(99, Number(d.uses) || 0));
+      }
+      c.custom = Array.isArray(c.custom) ? c.custom : [];
+      const i = c.custom.findIndex((x) => x.id === d.id);
+      if (i >= 0) c.custom[i] = d; else c.custom.push(d);
+      S.modal = null; commit(); flash(`${d.name} ${i >= 0 ? 'saved' : 'added'}.`);
+    },
+    custDel: (d) => askConfirm('Delete this entry?', 'It comes off this character\'s sheet.', 'Delete', () => { const c = ch(); c.custom = (c.custom || []).filter((x) => x.id !== d.id); delete c.used['cust:' + d.id]; S.modal = null; commit(); flash('Deleted.'); }),
     rest: () => openModal({ type: 'rest', kind: 'short' }),
     restKind: (d) => { S.modal.kind = d.k; render(); },
     spendHd: (d) => { const c = ch(); const r = 1 + Math.floor(Math.random() * Number(d.d)); const heal = Math.max(1, r + sheet.mods.con); c.hdUsed[d.d] = (c.hdUsed[d.d] || 0) + 1; c.hp.current = Math.min(sheet.hpMax, sheet.hpCurrent + heal); save(); showToast({ what: 'Hit Die healing', total: heal, how: `d${d.d} [${r}] ${sign(sheet.mods.con)}` }); },
@@ -914,7 +1055,21 @@
     addItem: () => openModal({ type: 'additem', cat: 'weapon' }),
     itemCat: (d) => { S.modal.cat = d.k; S.modal.q = ''; render(); },
     addRef: (d) => { const c = ch(); const it = E.DB.items[d.id]; c.inventory.push({ uid: uid(), ref: d.id, qty: 1, equipped: false }); save(); flash(`Added ${it.name}.`); },
-    addCustom: () => { const n = $('#ciName').value.trim(); if (!n) return flash('Name it first.'); ch().inventory.push({ uid: uid(), name: n, notes: $('#ciNotes').value, qty: 1, kind: 'gear' }); S.modal = null; commit(); },
+    addCustom: () => {
+      const m = S.modal; const d = m.d || {};
+      const n = String(d.name || '').trim(); if (!n) return flash('Name it first.');
+      const notes = d.notes || '';
+      if (m.ck !== 'weapon') { ch().inventory.push({ uid: uid(), name: n, notes, qty: 1, kind: 'gear' }); S.modal = null; return commit(); }
+      const dmg = String(d.dmg || '').trim().replace(/\s+/g, ''); if (!/^\d*d\d+$|^\d+$/i.test(dmg)) return flash('Damage dice look like 1d8.');
+      const vers = String(d.vers || '').trim().replace(/\s+/g, ''); const range = String(d.range || '').trim();
+      const props = ['finesse', 'light', 'heavy', 'reach', 'thrown', 'two-handed', 'loading'].filter((p) => d['p_' + p]);
+      if (vers && !props.includes('versatile')) props.push('versatile');
+      ch().inventory.push({ uid: uid(), name: n, notes, qty: 1, kind: 'weapon', custom: true, equipped: true, cat: `${m.cwCat || 'martial'}-${m.cwRange || 'melee'}`,
+        dmg, type: d.type || 'slashing', props, range: range || undefined, versatile: /^\d*d\d+$/i.test(vers) ? vers : undefined });
+      S.modal = null; commit(); flash(n + ' added and equipped. It\'s on your Actions tab.');
+    },
+    ciKind: (d) => { S.modal.ck = d.k; render(); },
+    cwSet: (d) => { S.modal[d.f] = d.v; render(); },
     itemInfo: (d) => openModal({ type: 'item', uid: d.u }),
     equip: (d) => {
       const c = ch(); const it = c.inventory.find((x) => x.uid === d.u); const def = (it.ref && E.DB.items[it.ref]) || it;
@@ -925,6 +1080,11 @@
     delItem: (d) => { const c = ch(); c.inventory = c.inventory.filter((x) => x.uid !== d.u); S.modal = null; commit(); },
     export: () => { const c = ch(); download((c.name || 'character').replace(/\W+/g, '_') + '.json', JSON.stringify(c, null, 2)); },
     duplicate: () => { if (S.chars.length >= charLimit()) return flash(`You can have up to ${charLimit()} characters.`); const c = JSON.parse(JSON.stringify(ch())); Object.keys(c).forEach((k) => { if (k[0] === '_') delete c[k]; }); c.id = uuid(); c.name += ' (copy)'; c.inspiration = 0; S.chars.push(c); S.cur = c.id; S.modal = null; commit(); flash('Duplicated.'); },
+    delCharHome: (d) => { const c = S.chars.find((x) => x.id === d.id); if (!c) return; S.cur = d.id;
+      askConfirm(`Delete ${c.name || 'this character'}?`, 'This cannot be undone. Export it first if you want a backup.', 'Delete', () => {
+        S.chars = S.chars.filter((x) => x.id !== d.id); S.cur = null; S.view = 'home';
+        if (cloudOn()) Cl().deleteCharacter(d.id).catch((e) => flash(e.message));
+      }); },
     deleteChar: () => askConfirm('Delete this character?', 'This cannot be undone. Export it first if you want a backup.', 'Delete', () => {
       const id = S.cur; S.chars = S.chars.filter((x) => x.id !== id); S.cur = null; S.view = 'home';
       if (cloudOn()) Cl().deleteCharacter(id).catch((e) => flash(e.message));
@@ -964,6 +1124,7 @@
   document.addEventListener('input', (e) => {
     const t = e.target; const c = S.view === 'peek' ? null : ch();
     if (t.dataset.bind && c) { setPath(c, t.dataset.bind, t.dataset.num ? Number(t.value || 0) : t.value); save(); if (t.dataset.bind === 'name') { const n = $('.title-block .name'); if (n) n.textContent = t.value || 'Unnamed hero'; } }
+    if (t.dataset.cb && S.modal && S.modal.d) { S.modal.d[t.dataset.cb] = t.dataset.bool ? t.checked : t.value; if (t.tagName === 'SELECT' && t.dataset.cb === 'level') render(); }
     if (t.dataset.ibind && c) { const it = c.inventory.find((x) => x.uid === t.dataset.u); if (it) { it[t.dataset.ibind] = t.dataset.bool ? t.checked : t.dataset.num ? Number(t.value || 0) : t.value; save(); } }
     if (t.dataset.live && S.modal) { S.modal.q = t.value; const pos = t.selectionStart; render(); const n = $(`[data-live="${t.dataset.live}"]`); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
   });
