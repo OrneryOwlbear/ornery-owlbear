@@ -242,12 +242,14 @@
 
   function compute(ch) {
     const ctx = walk(ch);
+    const unlocked = (x) => (Number(x.minLevel) || 0) <= Math.max(1, ch.levels.length);
     for (const f of customList(ch, 'feature')) {
+      if (!unlocked(f)) continue;
       const uses = Math.max(0, Math.min(99, Number(f.uses) || 0));
       const res = uses ? 'cust:' + f.id : undefined;
       if (res) ctx.resources.push({ id: res, name: f.name, uses, recharge: f.recharge === 'short' ? 'short' : 'long' });
       ctx.features.push({ name: f.name, desc: f.desc || '', act: ['action', 'bonus', 'reaction', 'other'].includes(f.act) ? f.act : undefined, res,
-        source: (f.source || '').trim() || 'Custom', custom: f.id, roll: cleanDice(f.dice) || undefined });
+        source: (f.source || '').trim() || 'Custom', custom: f.id, roll: cleanDice(f.dice) || undefined, level: Number(f.minLevel) || undefined });
     }
     const total = ch.levels.length;
     const L = Math.max(1, total);
@@ -436,6 +438,7 @@
     }
     for (const s of spellsOut) decorateSpell(s, L, mods);
     for (const c of customList(ch, 'spell')) {
+      if ((Number(c.minLevel) || 0) > L) continue;
       const k = casting.find((x) => x.ability === c.ability) || primaryCasting;
       const ab = ABIL.includes(c.ability) ? c.ability : k ? k.ability : ['int', 'wis', 'cha'].reduce((b, a) => (mods[a] > mods[b] ? a : b), 'cha');
       const lvl = Math.max(0, Math.min(9, Number(c.level) || 0));

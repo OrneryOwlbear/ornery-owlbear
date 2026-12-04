@@ -88,6 +88,7 @@
     else if (S.view === 'auth' && CU) html = CU.viewAuth();
     else if (S.view === 'campaign' && CU) html = CU.viewCampaign();
     else if (S.view === 'admin' && CU) html = CU.viewAdmin();
+    else if (S.view === 'library' && CU) html = CU.viewLibrary();
     else if (S.view === 'peek' && S.peek) html = viewSheet(c, sheet);
     else if (S.view === 'home' || !c && S.view !== 'content') html = viewHome();
     else if (S.view === 'content') html = viewContent();
@@ -612,19 +613,57 @@
   // CUSTOM ENTRIES (features, feats, subclass abilities, spells)
   // ------------------------------------------------------------------
   const ABL3 = [['int', 'Int'], ['wis', 'Wis'], ['cha', 'Cha']];
+  const WPROPS = ['finesse', 'light', 'heavy', 'reach', 'thrown', 'two-handed', 'loading'];
+  // A custom/library weapon entry → an inventory item the engine turns into an attack
+  function weaponItem(d) {
+    const props = WPROPS.filter((p) => d['p_' + p]); const vers = String(d.vers || '').replace(/\s+/g, '');
+    if (/^\d*d\d+$/i.test(vers) && !props.includes('versatile')) props.push('versatile');
+    return { uid: uid(), name: d.name, kind: 'weapon', custom: true, equipped: true, qty: 1, cat: `${d.wcat === 'simple' ? 'simple' : 'martial'}-${d.wrange === 'ranged' ? 'ranged' : 'melee'}`,
+      dmg: String(d.dmg || '1d4').replace(/\s+/g, ''), type: d.wtype || 'slashing', props, range: String(d.range || '').trim() || undefined,
+      versatile: /^\d*d\d+$/i.test(vers) ? vers : undefined, notes: d.desc || '', lib: d.lib, libAt: d.libAt, libSrc: d.libSrc };
+  }
+  // Copy a Table Library entry onto a character (features/spells → custom, weapons → inventory)
+  function addLibEntry(c, e, campaignId) {
+    const base = Object.assign({}, e, { lib: e.id, libAt: e.updatedAt, libSrc: campaignId }); delete base.updatedAt;
+    if (e.type === 'weapon') { (c.inventory = c.inventory || []).push(weaponItem(Object.assign(base, { id: undefined }))); return; }
+    base.id = uid(); c.custom = Array.isArray(c.custom) ? c.custom : []; c.custom.push(base);
+  }
+  // Refresh copies when the DM has edited the library entry since
+  function syncLibCopies(c, all) {
+    let changed = false;
+    for (let i = 0; i < (c.custom || []).length; i++) {
+      const x = c.custom[i]; if (!x.lib) continue; const e = all[x.lib];
+      if (e && e.updatedAt !== x.libAt) { const n = Object.assign({}, e, { id: x.id, lib: e.id, libAt: e.updatedAt, libSrc: x.libSrc }); delete n.updatedAt; c.custom[i] = n; changed = true; }
+    }
+    for (let i = 0; i < (c.inventory || []).length; i++) {
+      const it = c.inventory[i]; if (!it.lib) continue; const e = all[it.lib];
+      if (e && e.updatedAt !== it.libAt) { const n = weaponItem(Object.assign({}, e, { lib: e.id, libAt: e.updatedAt, libSrc: it.libSrc })); Object.assign(it, n, { uid: it.uid, equipped: it.equipped, qty: it.qty, bonus: it.bonus, attuned: it.attuned }); changed = true; }
+    }
+    return changed;
+  }
   const DMG_TYPES = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder'];
+  function newDraft(t, act, source) {
+    if (t === 'spell') return { type: 'spell', id: uid(), level: 1, time: 'action', range: '', dur: 'Instantaneous', roll: '', atk: 'ranged', save: 'dex', healMod: true, scale: true, source: source || '' };
+    if (t === 'weapon') return { type: 'weapon', id: uid(), wrange: 'melee', wcat: 'martial', wtype: 'slashing', source: source || '' };
+    return { type: 'feature', id: uid(), act: act || '', uses: 0, recharge: 'long', source: source || '' };
+  }
   function viewCustom(m, c, s) {
     const d = m.d; const kind = d.type;
     const seg = (field, opts, act = 'custSet') => `<div class="seg wrap">${opts.map(([v, n]) => `<button class="${String(d[field] ?? '') === String(v) ? 'on' : ''}" data-a="${act}" data-f="${field}" data-v="${esc(v)}">${n}</button>`).join('')}</div>`;
     const inp = (field, ph, x = '') => `<input value="${esc(d[field] ?? '')}" data-cb="${field}" placeholder="${esc(ph)}" ${x}>`;
     const lab = (t, hint) => `<label class="small mute">${t}${hint ? ` <span class="tiny">· ${hint}</span>` : ''}</label>`;
     const chk = (field, t) => `<label class="row small"><input type="checkbox" style="width:auto" ${d[field] ? 'checked' : ''} data-cb="${field}" data-bool="1"> ${t}</label>`;
-    const head = m.edit ? '' : `<div class="seg">${[['feature', 'Feature / feat / action'], ['spell', 'Spell']].map(([v, n]) => `<button class="${kind === v ? 'on' : ''}" data-a="custKind" data-v="${v}">${n}</button>`).join('')}</div>`;
+    const lib = m.target === 'library';
+    const libCount = !lib && !m.edit && window.CampaignUI ? window.CampaignUI.libraryCount() : 0;
+    const head = (libCount ? `<button class="card row tap lib-cta" data-a="libPick"><div class="grow" style="text-align:left"><b>Choose from your DM's Table Library</b><div class="small mute">${libCount} entr${libCount === 1 ? 'y' : 'ies'} ready to add</div></div><span class="pill gold">Browse</span></button><div class="tiny mute center">or make your own</div>` : '')
+      + (m.edit ? '' : `<div class="seg">${[['feature', 'Feature / feat'], ['spell', 'Spell'], ['weapon', 'Weapon']].map(([v, n]) => `<button class="${kind === v ? 'on' : ''}" data-a="custKind" data-v="${v}">${n}</button>`).join('')}</div>`);
+    const lvlField = `${lab('Unlocks at character level', 'optional · good for subclass features')}<input type="number" inputmode="numeric" min="0" max="20" value="${Number(d.minLevel) || ''}" placeholder="Always" data-cb="minLevel">`;
+    const groupField = lib ? `${lab('Group', 'players can add a whole group at once')}${inp('source', 'e.g. Battle Master, Homebrew spells, Loot')}` : '';
     let body;
     if (kind === 'spell') {
       const longer = !['action', 'bonus', 'reaction'].includes(d.time);
       body = `
-        ${lab('Spell name')}${inp('name', 'e.g. Tasha\'s Mind Whip', 'maxlength="60"')}
+        ${lab('Spell name')}${inp('name', 'e.g. Tasha\'s Mind Whip', 'maxlength="60"')}${groupField}
         <div class="grid2"><div>${lab('Level')}<select data-cb="level">${Array.from({ length: 10 }, (_, i) => `<option value="${i}" ${Number(d.level) === i ? 'selected' : ''}>${i ? ORD(i) + ' level' : 'Cantrip'}</option>`).join('')}</select></div>
           <div>${lab('School', 'optional')}${inp('school', 'e.g. Enchantment')}</div></div>
         ${lab('Casting time')}${seg('time', [['action', 'Action'], ['bonus', 'Bonus'], ['reaction', 'Reaction'], [longer ? d.time : '1 minute', 'Longer']])}
@@ -644,20 +683,36 @@
         ${chk('healMod', 'Add your spellcasting modifier to healing')}
         <div class="section-title">Text</div>
         ${lab('What it does', 'your own short summary')}<textarea data-cb="desc" rows="5" placeholder="A short summary in your own words.">${esc(d.desc || '')}</textarea>
-        ${lab('At higher levels', 'optional')}${inp('higher', 'e.g. +1d6 per slot level above 1st')}`;
+        ${lab('At higher levels', 'optional')}${inp('higher', 'e.g. +1d6 per slot level above 1st')}
+        ${lvlField}`;
+    } else if (kind === 'weapon') {
+      body = `
+        ${lab('Weapon name')}${inp('name', 'e.g. Moonblade', 'maxlength="60"')}${groupField}
+        <div class="grid2"><div>${lab('Damage dice')}${inp('dmg', '1d8', 'autocapitalize="off" autocomplete="off"')}</div>
+          <div>${lab('Damage type')}<select data-cb="wtype">${['slashing', 'piercing', 'bludgeoning'].concat(DMG_TYPES.filter((t) => !['slashing', 'piercing', 'bludgeoning'].includes(t))).map((t) => `<option value="${t}" ${d.wtype === t ? 'selected' : ''}>${E.titleCase(t)}</option>`).join('')}</select></div></div>
+        ${seg('wrange', [['melee', 'Melee'], ['ranged', 'Ranged']])}${seg('wcat', [['martial', 'Martial'], ['simple', 'Simple']])}
+        <div class="row wrap" style="gap:10px">${WPROPS.map((p) => `<label class="row small"><input type="checkbox" style="width:auto" data-cb="p_${p}" data-bool="1" ${d['p_' + p] ? 'checked' : ''}> ${E.titleCase(p)}</label>`).join('')}</div>
+        <div class="grid2"><div>${lab('Range', 'ranged/thrown')}${inp('range', 'e.g. 80/320')}</div><div>${lab('Two-handed dice', 'versatile')}${inp('vers', 'e.g. 1d10', 'autocapitalize="off"')}</div></div>
+        ${lab('Special properties', 'your own short summary')}<textarea data-cb="desc" rows="4">${esc(d.desc || '')}</textarea>`;
     } else {
       body = `
         ${lab('Name')}${inp('name', 'e.g. Superiority Dice, Telekinetic', 'maxlength="60"')}
-        ${lab('Where it comes from', 'groups it on the Features tab')}${inp('source', 'e.g. Battle Master (Fighter 3), Feat, Magic item')}
+        ${lib ? groupField : `${lab('Where it comes from', 'groups it on the Features tab')}${inp('source', 'e.g. Battle Master (Fighter 3), Feat, Magic item')}`}
         ${lab('When you use it')}${seg('act', [['', 'Passive'], ['action', 'Action'], ['bonus', 'Bonus'], ['reaction', 'Reaction'], ['other', 'Other']])}
         <div class="grid2"><div>${lab('Uses', '0 = no limit')}<input type="number" inputmode="numeric" min="0" max="99" value="${Number(d.uses) || 0}" data-cb="uses"></div>
           <div>${lab('Dice to roll', 'optional')}${inp('dice', 'e.g. 1d8 or 2d6+3', 'autocapitalize="off" autocomplete="off"')}</div></div>
         ${lab('Uses come back after a')}${seg('recharge', [['short', 'Short or Long Rest'], ['long', 'Long Rest']])}
-        ${lab('What it does', 'your own short summary')}<textarea data-cb="desc" rows="6" placeholder="A short summary in your own words. Start lines with - for a list.">${esc(d.desc || '')}</textarea>`;
+        ${lab('What it does', 'your own short summary')}<textarea data-cb="desc" rows="6" placeholder="A short summary in your own words. Start lines with - for a list.">${esc(d.desc || '')}</textarea>
+        ${lvlField}`;
     }
-    return shell(m.edit ? 'Edit custom ' + (kind === 'spell' ? 'spell' : 'entry') : 'Add your own', `<div class="stack-s">${head}
-      ${m.edit ? '' : `<p class="small mute">For things from other books your table uses. They work like everything else on the sheet: rolls, uses and rests.</p>`}${body}</div>`,
-      `${m.edit ? `<button class="btn danger" data-a="custDel" data-id="${esc(d.id)}">Delete</button>` : ''}<button class="btn primary grow" data-a="custSave">${m.edit ? 'Save' : 'Add to sheet'}</button>`, { full: true });
+    const title = lib ? (m.edit ? 'Edit library entry' : 'New library entry') : m.edit ? 'Edit custom ' + (kind === 'spell' ? 'spell' : 'entry') : 'Add your own';
+    const intro = lib ? `<p class="small mute">Players in ${esc(m.campaignName || 'this campaign')} can add this to their characters. Edits you make later reach their sheets too.</p>`
+      : d.lib ? `<p class="small mute">From your DM's Table Library. If your DM changes it, their version replaces your edits.</p>`
+      : m.edit ? '' : `<p class="small mute">For things from other books your table uses. They work like everything else on the sheet: rolls, uses and rests.</p>`;
+    const foot = lib
+      ? `${m.edit ? `<button class="btn danger" data-a="libDel" data-id="${esc(d.id)}">Delete</button>` : `<button class="btn" data-a="custSave" data-more="1">Save + next</button>`}<button class="btn primary grow" data-a="custSave">Save</button>`
+      : `${m.edit ? `<button class="btn danger" data-a="custDel" data-id="${esc(d.id)}">Delete</button>` : ''}<button class="btn primary grow" data-a="custSave">${m.edit ? 'Save' : 'Add to sheet'}</button>`;
+    return shell(title, `<div class="stack-s">${head}${intro}${body}</div>`, foot, { full: true });
   }
 
   // ------------------------------------------------------------------
@@ -997,18 +1052,26 @@
         r ? `<button class="btn primary grow" data-a="useRes" data-id="${r.id}">Use ${esc(f.name)}</button>` : ''].join('');
       openModal({ type: 'detail', title: f.name, sub: esc(f.source || ''), body: `${f.custom ? `<div class="rules">${rich(f.desc)}</div>` : `<p>${esc(f.desc)}</p>`}${r ? `<div class="card row"><div class="grow"><b>${esc(r.name)}</b><div class="small mute">${r.max - r.used}/${r.max} left</div></div>${resourceCtl(r)}</div>` : ''}`, foot }); },
     useRes: (d) => { const c = ch(); const r = sheet.resources.find((x) => x.id === d.id); if (r.used >= r.max) return flash('No uses left.'); c.used[d.id] = (c.used[d.id] || 0) + 1; S.modal = null; save(); flash(`${r.name}: ${r.max - r.used - 1} left.`); },
-    custNew: (d) => openModal({ type: 'custom', d: d.t === 'spell'
-      ? { type: 'spell', id: uid(), level: 1, time: 'action', range: '', dur: 'Instantaneous', roll: '', atk: 'ranged', save: 'dex', healMod: true, scale: true }
-      : { type: 'feature', id: uid(), act: d.act || '', uses: 0, recharge: 'long', source: '' } }),
-    custKind: (d) => { const n = S.modal.d.name; A.custNew({ t: d.v }); S.modal.d.name = n || ''; },
+    custNew: (d) => openModal({ type: 'custom', target: d.target, campaignId: d.campaign, campaignName: d.cname, d: newDraft(d.t, d.act, d.source) }),
+    custKind: (d) => { const m = S.modal; const keep = { name: m.d.name || '', source: m.d.source || '' }; m.d = Object.assign(newDraft(d.v), keep); render(); },
     custEdit: (d) => { const x = (ch().custom || []).find((y) => y.id === d.id); if (!x) return; const dd = JSON.parse(JSON.stringify(x)); if (dd.type === 'spell') { dd.roll = dd.atk ? 'attack' : dd.save ? 'save' : ''; if (!dd.atk) dd.atk = 'ranged'; if (!dd.save) dd.save = 'dex'; dd.healMod = dd.healMod !== false; }
       S.prevModal = null; openModal({ type: 'custom', edit: true, d: dd }); },
     custSet: (d) => { S.modal.d[d.f] = d.v; render(); },
+    libPick: () => window.CampaignUI.openPicker(),
+    libDel: (d) => window.CampaignUI.libraryDelete(S.modal, d.id),
     custRoll: (d) => { S.modal.d.roll = d.v; render(); },
-    custSave: () => {
-      const c = ch(); const d = Object.assign({}, S.modal.d); d.name = String(d.name || '').trim().slice(0, 60);
+    custSave: (btn) => {
+      const m = S.modal; const d = Object.assign({}, m.d); d.name = String(d.name || '').trim().slice(0, 60);
       if (!d.name) return flash('Give it a name first.');
       const diceOk = (v) => !v || /^\s*\d*d\d+(\s*[+\-]\s*\d+)?\s*$|^\s*\d+\s*$/i.test(v);
+      d.minLevel = Math.max(0, Math.min(20, Number(d.minLevel) || 0)) || undefined;
+      if (d.type === 'weapon') {
+        if (!/^\s*\d*d\d+\s*$|^\s*\d+\s*$/i.test(d.dmg || '')) return flash('Damage dice look like 1d8.');
+        delete d.minLevel;
+        if (m.target === 'library') return window.CampaignUI.librarySave(m, d, !!btn.more);
+        ch().inventory.push(weaponItem(d)); S.modal = null; commit(); return flash(d.name + ' added and equipped. It\'s on your Actions tab.');
+      }
+      const c = ch();
       if (d.type === 'spell') {
         if (!diceOk(d.dmg)) return flash('Damage dice look like 2d6 or 1d8+2.'); if (!diceOk(d.heal)) return flash('Healing dice look like 2d8.');
         if (d.roll !== 'attack') delete d.atk; if (d.roll !== 'save') delete d.save; delete d.roll;
@@ -1017,6 +1080,7 @@
         if (!diceOk(d.dice)) return flash('Dice look like 1d8 or 2d6+3.');
         d.uses = Math.max(0, Math.min(99, Number(d.uses) || 0));
       }
+      if (m.target === 'library') return window.CampaignUI.librarySave(m, d, !!btn.more);
       c.custom = Array.isArray(c.custom) ? c.custom : [];
       const i = c.custom.findIndex((x) => x.id === d.id);
       if (i >= 0) c.custom[i] = d; else c.custom.push(d);
@@ -1178,6 +1242,6 @@
     render();
     if ('serviceWorker' in navigator && location.protocol === 'https:' && !/claude|claudeusercontent/.test(location.host)) navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-  window.Hearthsheet = { S, A, render, esc, flash, showToast, askConfirm, openModal, closeModal, ch, save, I, persist: () => save() };
+  window.Hearthsheet = { S, A, render, esc, flash, showToast, askConfirm, openModal, closeModal, ch, save, I, persist: () => save(), rich, plain, newDraft, addLibEntry, syncLibCopies, weaponItem, ORD };
   boot();
 })();
