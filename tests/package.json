@@ -1,0 +1,11 @@
+{
+  "name": "hearthsheet-tests",
+  "private": true,
+  "type": "module",
+  "description": "Runs the Supabase schema against a real Postgres (PGlite) — no Supabase account needed",
+  "scripts": {
+    "test": "node test-schema.mjs",
+    "mock": "node mock-server.mjs"
+  },
+  "devDependencies": { "@electric-sql/pglite": "0.6.1" }
+}

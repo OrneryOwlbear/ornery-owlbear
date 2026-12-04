@@ -1,0 +1,10 @@
+{
+  "name": "hearthsheet",
+  "private": true,
+  "version": "2.0.0",
+  "description": "Mobile D&D character sheets with campaigns, Inspiration and live initiative (Supabase + Netlify)",
+  "scripts": {
+    "local": "node dev-server.mjs",
+    "build": "node scripts/build-config.mjs"
+  }
+}

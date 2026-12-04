@@ -1,0 +1,56 @@
+{
+  "name": "Example table content",
+  "_readme": "Rename this file to content.json and redeploy. Everyone using your site gets it automatically. Delete what you don't need.",
+
+  "species": [
+    {
+      "id": "aasimar", "name": "Aasimar", "size": "Medium", "speed": 30,
+      "blurb": "Mortals touched by the Upper Planes.",
+      "resources": [ { "id": "healing-hands", "name": "Healing Hands", "uses": [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1], "recharge": "long" } ],
+      "features": [
+        { "level": 1, "name": "Celestial Resistance", "desc": "Resistance to Necrotic and Radiant damage.", "effects": [ { "resist": ["necrotic", "radiant"] } ] },
+        { "level": 1, "name": "Darkvision", "desc": "60 ft.", "effects": [ { "darkvision": 60 } ] },
+        { "level": 1, "name": "Healing Hands", "desc": "Magic action: touch a creature and roll d4s equal to your Proficiency Bonus; it regains that many HP.", "act": "action", "res": "healing-hands" },
+        { "level": 1, "name": "Light Bearer", "desc": "You know the Light cantrip.", "effects": [ { "spells": [ { "id": "light", "minLevel": 1 } ] } ] }
+      ]
+    }
+  ],
+
+  "subclasses": [
+    {
+      "class": "fighter", "id": "battle-master", "name": "Battle Master", "blurb": "Master of combat maneuvers.",
+      "resources": [ { "id": "superiority", "name": "Superiority Dice (d8)", "uses": [0,0,4,4,4,4,5,5,5,5,5,5,5,5,6,6,6,6,6,6], "recharge": "short" } ],
+      "features": [
+        { "level": 3, "name": "Combat Superiority", "desc": "Learn three maneuvers; fuel them with Superiority Dice.", "res": "superiority",
+          "choices": [ { "id": "maneuvers", "type": "option", "n": 3, "optionSet": "maneuvers", "label": "Maneuvers" } ] },
+        { "level": 3, "name": "Student of War", "desc": "Proficiency with one artisan's tool and one Fighter skill." },
+        { "level": 7, "name": "Know Your Enemy", "desc": "Bonus Action: learn a creature's immunities, resistances and vulnerabilities.", "act": "bonus" }
+      ]
+    }
+  ],
+
+  "optionSets": {
+    "maneuvers": [
+      { "id": "riposte", "name": "Riposte", "desc": "Reaction when missed by a melee attack: attack back and add the superiority die to damage.", "act": "reaction" },
+      { "id": "trip", "name": "Trip Attack", "desc": "On a hit, add the die to damage; Large or smaller target makes a Str save or falls Prone." },
+      { "id": "precision", "name": "Precision Attack", "desc": "Add the superiority die to an attack roll." }
+    ]
+  },
+
+  "feats": [
+    { "id": "tough", "name": "Tough", "category": "origin", "desc": "Your HP max increases by 2 per character level.", "effects": [ { "hpPerLevel": 2 } ] },
+    { "id": "war-caster", "name": "War Caster", "category": "general", "prereq": { "level": 4, "text": "Spellcasting" },
+      "desc": "+1 Int, Wis or Cha. Advantage on Concentration saves; cast a spell as an Opportunity Attack.",
+      "choices": [ { "id": "ability", "type": "ability", "n": 1, "from": ["int", "wis", "cha"], "amount": 1 } ] }
+  ],
+
+  "backgrounds": [
+    { "id": "guide", "name": "Guide", "abilities": ["dex", "con", "wis"], "feat": "magic-initiate-druid", "skills": ["stealth", "survival"], "tool": "Cartographer's Tools", "equipment": "Shortbow, 20 Arrows, Cartographer's Tools, Bedroll, Tent, 3 GP — or 50 GP" }
+  ],
+
+  "spells": [
+    { "id": "ice-knife", "name": "Ice Knife", "level": 1, "school": "Conjuration", "time": "action", "range": "60 ft", "comp": "S, M", "dur": "Instantaneous",
+      "classes": ["druid", "sorcerer", "wizard"], "atk": "ranged", "dmg": "1d10", "dmgType": "piercing",
+      "desc": "Ranged spell attack for 1d10 Piercing; then the shard explodes: creatures within 5 ft make a Dex save or take 2d6 Cold.", "higher": "Cold damage +1d6 per slot level." }
+  ]
+}
