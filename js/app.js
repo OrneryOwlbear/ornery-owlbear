@@ -1367,7 +1367,7 @@
   function addEmbers() {
     if (document.querySelector('.embers-global')) return;
     const el = document.createElement('div'); el.className = 'embers embers-global'; el.setAttribute('aria-hidden', 'true');
-    el.innerHTML = '<i></i>'.repeat(9); document.body.prepend(el);
+    el.innerHTML = '<i></i>'.repeat(6); document.body.prepend(el);
     const glow = document.createElement('div'); glow.className = 'hearth-glow'; glow.setAttribute('aria-hidden', 'true'); document.body.prepend(glow);
   }
   async function boot() {
