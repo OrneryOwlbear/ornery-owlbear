@@ -1363,7 +1363,15 @@
   // Boot
   // ------------------------------------------------------------------
   async function fetchPack(url) { try { const r = await fetch(url, { cache: 'no-store' }); if (r.ok) { const j = await r.json(); if (j && Object.keys(j).length) return j; } } catch (e) {} return null; }
+  // Rising hearth embers behind every screen (the sign-in screen has its own)
+  function addEmbers() {
+    if (document.querySelector('.embers-global')) return;
+    const el = document.createElement('div'); el.className = 'embers embers-global'; el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = '<i></i>'.repeat(9); document.body.prepend(el);
+    const glow = document.createElement('div'); glow.className = 'hearth-glow'; glow.setAttribute('aria-hidden', 'true'); document.body.prepend(glow);
+  }
   async function boot() {
+    addEmbers();
     const cfg = window.HS_CONFIG || {};
     const urls = Array.isArray(cfg.contentUrls) ? cfg.contentUrls : String(cfg.contentUrls || '').split(',').map((x) => x.trim()).filter(Boolean);
     const packs = (await Promise.all(['data/content.json', ...urls].map(fetchPack))).filter(Boolean);
