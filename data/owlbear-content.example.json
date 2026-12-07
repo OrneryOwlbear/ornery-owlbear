@@ -1,0 +1,67 @@
+{
+  "format": "owlbear-content",
+  "formatVersion": 1,
+  "rules": "2024",
+  "source": {
+    "key": "example-homebrew",
+    "name": "Example Homebrew",
+    "kind": "homebrew",
+    "publisher": "Your table",
+    "license": "Private table use",
+    "attribution": "Written for our table. Replace this with your own credits.",
+    "version": "1.0"
+  },
+  "content": {
+    "subclasses": [
+      {
+        "id": "ash-knight", "name": "Ash Knight", "class": "fighter",
+        "blurb": "A warrior wreathed in cinders.",
+        "resources": [ { "id": "cinders", "name": "Cinder Charges", "uses": "prof", "recharge": "long" } ],
+        "features": [
+          { "level": 3, "name": "Cinder Guard", "desc": "While you wear armor, your AC increases by 1.", "effects": [ { "acArmored": 1 } ] },
+          { "level": 3, "name": "Ember Strike", "act": "bonus", "res": "cinders", "roll": "1d6", "desc": "Spend a Cinder Charge to deal an extra 1d6 Fire damage with your next hit this turn." },
+          { "level": 7, "name": "Smoldering Step", "desc": "Your Speed increases by 10 feet.", "effects": [ { "speed": 10 } ] },
+          { "level": 10, "name": "Heart of the Forge", "desc": "You have Resistance to Fire damage.", "effects": [ { "resist": ["fire"] } ] },
+          { "level": 15, "name": "Choking Smoke", "desc": "When a creature within 5 feet of you hits you, you can take a Reaction to give it Disadvantage on its next attack roll.", "act": "reaction" },
+          { "level": 18, "name": "Phoenix Rising", "desc": "Once per Long Rest, when you drop to 0 Hit Points, you drop to 1 Hit Point instead.", "manual": "Track the once-per-Long-Rest use yourself." }
+        ]
+      }
+    ],
+    "classFeatures": [
+      { "class": "fighter", "subclass": "ash-knight", "level": 3, "name": "Field Medic", "desc": "You know how to bind wounds. You have proficiency in the Medicine skill.", "effects": [ { "skills": ["medicine"] } ] }
+    ],
+    "feats": [
+      {
+        "id": "ember-touched", "name": "Ember Touched", "category": "general",
+        "prereq": { "level": 4, "text": "Level 4+" },
+        "desc": "Increase your Constitution or Charisma by 1. You have Resistance to Fire damage.",
+        "effects": [ { "resist": ["fire"] } ],
+        "choices": [ { "id": "ability", "type": "ability", "n": 1, "from": ["con", "cha"], "amount": 1, "cap": 20 } ]
+      }
+    ],
+    "optionSets": {
+      "ember-styles": [
+        { "id": "blazing-guard", "name": "Blazing Guard", "desc": "+1 to AC.", "effects": [ { "ac": 1 } ] },
+        { "id": "spark-shot", "name": "Spark Shot", "desc": "+2 to attack rolls with ranged weapons.", "effects": [ { "rangedAtk": 2 } ] }
+      ]
+    },
+    "spells": [
+      {
+        "id": "cinder-bolt", "name": "Cinder Bolt", "level": 1, "school": "Evocation",
+        "time": "action", "range": "60 ft", "comp": "V, S", "dur": "Instantaneous", "conc": false, "ritual": false,
+        "classes": ["sorcerer", "wizard"], "atk": "ranged", "dmg": "3d6", "dmgType": "fire",
+        "desc": "Make a ranged spell attack against a creature within range. On a hit, it takes 3d6 Fire damage.",
+        "higher": "The damage increases by 1d6 for each spell slot level above 1."
+      }
+    ],
+    "magicItems": [
+      {
+        "id": "cinderbrand", "name": "Cinderbrand", "base": "longsword", "rarity": "rare", "attune": true, "bonus": 1,
+        "effects": [ { "resist": ["fire"] } ],
+        "charges": { "max": 3, "recharge": "dawn", "regain": "1d3" },
+        "features": [ { "name": "Ignite", "act": "bonus", "res": "charges", "roll": "2d6", "desc": "Spend 1 charge: the blade deals an extra 2d6 Fire damage on hits until the end of your turn." } ],
+        "desc": "A longsword whose edge glows like a banked coal."
+      }
+    ]
+  }
+}

@@ -115,18 +115,53 @@ Campaigns hold 2–6 players, and combat needs at least 2. To change these limit
 
 ---
 
-## 5. Classes, species and other content from GitHub
+### Rules Library (site Admin)
+The Admin (the first account) gets **Rules Library** on the home screen. It holds all rules content in one place, each entry with its source, license and version history.
 
-The app ships with the free SRD 5.2 content. To add your own:
+1. **Import the SRD 5.2** first (one button). Characters keep calculating exactly as before; the official rules just become version-tracked.
+2. **Import → Choose JSON files** for anything else, in the format in `CONTENT-FORMAT.md` (`data/owlbear-content.example.json` is a working example). Before anything changes you see every entry marked:
+   - **New**, **Update** (with a list of changes and how many characters use it), **Unchanged** or **Re-enable**;
+   - **Possible duplicates**, **Missing dependencies** (for example a subclass whose class isn't in the library) and **Errors**, each with the exact field.
+3. Untick anything you don't want, then **Import**.
+4. **History** lists every import. **Roll back** disables what it added and returns updated entries to their previous version. Nothing is deleted.
+5. **Library** lets you search and filter entries. Tap one to see its versions, compare versions, see which characters use it, enable or disable it, or export it.
+6. **Checks** shows broken references and how much of the content the app calculates automatically.
 
-- **Easiest:** create `data/content.json` in the same GitHub repo (start from `data/content.example.json`). Every deploy picks it up.
-- **Separate repo:** create a repo just for content, for example `owlbear-content`.
-  1. Add a `content.json`, open it on GitHub and click **Raw**.
-  2. Copy that URL and put it in Netlify as `CONTENT_URLS`.
-  3. For several files, separate the URLs with commas.
-  4. Your table gets updates whenever you push. No redeploy needed, though players may need to refresh.
+Mechanics the app can't calculate are never dropped: they keep their full rules text and are marked **Track by hand** on character sheets.
 
-The format is in `CONTENT-FORMAT.md`. Entries with the same `id` replace the built-in ones.
+Older content packs (`data/content.json`, `CONTENT_URLS`, or packs added on one phone) still load. They show "not version-tracked" under **Content library**, with a button to import them into the Rules Library.
+
+### Table Library (your campaign's own content)
+Open a campaign → **Table Library → Manage → New entry**.
+
+- **Class, Subclass and Species** entries show up in the character builder for everyone in the campaign. Set the hit die, saves, armor and weapons, spellcasting (full, half, third or pact) and list each feature with the level it's gained at, its uses and dice. Ability Score Improvements and the subclass pick are added for you.
+- For everything else, pick Feature / Spell / Weapon, give it a group (like "Battle Master") and, for subclass features, the level it unlocks at. **Save + next** keeps the group so you can enter a whole subclass in a row.
+
+Players add entries from their sheet (**Features → + Custom → Choose from your DM's Table Library**), one at a time or a whole group at once. Write entries as short summaries in your own words.
+
+**Editing and disabling.** Every save is a new version. Players see **Rules update available** on their sheet, with what changed, and choose when to accept it. **Disable** hides an entry from pickers; characters that already have it keep it.
+
+**Rulesets.** New campaigns use the 2024 rules. On the campaign screen, **Rulesets** lets the DM also allow 2014 content and, with both on, mixing inside one character.
+
+### Characters made before the Rules Library
+The first time each player opens the updated app, their characters are checked once:
+- The app works out the ruleset where it can (everything from the SRD means 2024).
+- If it isn't sure, the character shows **Confirm this character's ruleset** instead of guessing.
+- The app records which content versions each character uses and starts the **Progression history** (⋯ menu on the sheet).
+- It confirms the character's numbers are identical before and after. If they aren't, the character is flagged for review.
+
+**Updating the database:** when an update changes `supabase/schema.sql`, open Supabase → **SQL Editor**, paste the whole file again and click **Run**. It's safe to re-run and keeps all your data. (The first run after this update also moves your existing Table Library entries into the Rules Library. The old table is kept as a backup.)
+
+---
+
+## 5. Content from GitHub (older content packs)
+
+The Rules Library (above) is the recommended way to add content. Content packs from GitHub still work, but they aren't version-tracked:
+
+- `data/content.json` in the same GitHub repo (start from `data/content.example.json`) is picked up on every deploy.
+- Or put the file's GitHub **Raw** URL in Netlify as `CONTENT_URLS` (comma-separate several).
+
+To move a pack into the Rules Library, the Admin opens **Content library → Import into the Rules Library**.
 
 ---
 
@@ -148,6 +183,10 @@ The format is in `CONTENT-FORMAT.md`. Entries with the same `id` replace the bui
 ```
 cd tests
 npm install
-npm test        # 78 checks: roles, limits, privacy, inspiration, combat
-npm run mock    # the whole app with a local stand-in for Supabase at http://localhost:9900
+npm test                         # database rules: roles, limits, privacy, inspiration, combat, rally
+node test-library-db.mjs         # Rules Library database: imports, versions, rollback, usage, rulesets, history
+node test-library-core.mjs       # file reading, validation, dependencies, automation flags, diffs
+node test-engine.mjs             # 87 characters calculate identically to the previous version
+node test-engine-mechanics.mjs   # magic items, new effects, rulesets, pinned versions
+npm run mock                     # the whole app with a local stand-in for Supabase at http://localhost:9900
 ```

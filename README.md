@@ -42,15 +42,19 @@ Tavern-style, mobile-first D&D 5e (2024 rules) character sheets for tables run b
 | `fonts/` | Almendra, Cinzel and Alegreya Sans, self-hosted so they work offline (SIL Open Font License) |
 | `js/config.js` | Your Supabase URL + publishable key (or set them as Netlify env vars) |
 | `supabase/schema.sql` | Database: tables, security rules, functions, realtime. Run once in Supabase. |
-| `data/content.example.json` | Template for your own species/classes/feats/spells |
+| `data/owlbear-content.example.json` | Example file to import into the Rules Library |
+| `data/content.example.json` | Older content-pack template (still loads, not version-tracked) |
 | `CONTENT-FORMAT.md` | How content files are written |
+| `schema/content.schema.json` | JSON Schema for content files (for editors and validators) |
 | `tests/` | Runs the database rules in a real Postgres, plus a local Supabase stand-in (`npm run mock`) |
 | `scripts/build-config.mjs` | Netlify build step that writes `js/config.js` from env vars |
 
 ### JavaScript modules
 | File | Role |
 |---|---|
-| `engine.js` | Rules: stats, proficiencies, HP, AC, spell slots, attacks, choices |
+| `engine.js` | Rules: stats, proficiencies, HP, AC, spell slots, attacks, choices, magic items, rulesets |
+| `library-core.js` | Rules Library logic shared with the tests: reading files, validation, dependencies, automation checks, diffs |
+| `library.js` | Rules Library screens and data: import, history, rollback, versions, updates, rulesets, progression history |
 | `app.js` | Builder and sheet UI |
 | `cloud.js` | Supabase auth, sync and realtime |
 | `campaign.js` | Accounts, campaigns, DM tools, Inspiration |

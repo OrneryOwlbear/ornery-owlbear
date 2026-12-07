@@ -259,8 +259,10 @@
     const me = myEntry(); const cur = C.current(r); const myTurn = r.started && cur && me && cur.id === me.id;
     const deck = C.onDeck(r); const onDeck = r.started && deck && me && deck.id === me.id;
     const b = myBonus();
+    const sheetId = me && me.charId && S.chars.some((c) => c.id === me.charId) ? me.charId : null;
     return `
     ${statusCard(r)}
+    ${sheetId ? `<button class="btn block sheet-jump" data-a="iSheet" data-id="${sheetId}">${ICON.scroll || ''} My character sheet</button>` : ''}
     ${myTurn ? `<button class="btn primary block big-turn" data-a="iEndTurn" data-expect="${cur.id}">End my turn ${ICON.next}</button>` : onDeck ? '<div class="card center" style="border-color:var(--gold)"><b style="color:var(--gold)">You\'re on deck</b><div class="small mute">Plan your move</div></div>' : ''}
     ${me ? `<div class="card row"><div class="grow"><b>Your initiative</b><div class="small mute">${esc(me.name)} · bonus ${sign(b)}</div></div>
       ${me.init == null ? `<button class="btn sm primary" data-a="iRoll">Roll d20 ${sign(b)}</button>` : `<span class="serif" style="font-size:28px;font-weight:700">${me.init}</span>`}
@@ -281,6 +283,7 @@
       ${short ? `<div class="small" style="color:var(--gold)">A campaign needs at least ${r.minPlayers || 2} players to start combat (you have ${r.memberCount}).</div>` : ''}
       ${needs.length ? `<div class="small mute">Waiting on: ${needs.map((e) => esc(e.name)).join(', ')}. Anyone without a number goes last.</div>` : ''}`}
     ${partyCard(r)}
+    <button class="btn block nat1-btn" data-a="rallyPick" data-c="${r.local ? 'local' : esc(S.init.campaignId)}">Natural 1! Rally the table</button>
     <div class="section-title">Turn order</div>${orderList(r, true)}
     <details class="card" data-addbox ${(S.initAddOpen != null ? S.initAddOpen : !r.started) ? 'open' : ''}><summary class="row"><b class="grow">Add enemies</b><span class="pill ember">+</span></summary>
       <div class="stack-s" style="margin-top:10px">
@@ -346,6 +349,7 @@
     iRun: (d) => { const c = window.CampaignUI.campaignById(d.id); runCombat(d.id, c ? c.name : ''); },
     iJoinC: (d) => { const c = window.CampaignUI.campaignById(d.id); joinCombat(d.id, c ? c.name : ''); },
     iLocal: () => quickLocal(),
+    iSheet: (d) => { S.cur = d.id; S.prevView = 'init'; S.view = 'sheet'; S.modal = null; window.scrollTo(0, 0); H.render(); },
     iLeave: () => {
       if (S.init && S.init.local) { leave(); S.view = 'home'; return H.render(); }
       if (isDm()) { const cid = S.init.campaignId; window.CampaignUI.open(cid); return; }  // DM keeps the room running

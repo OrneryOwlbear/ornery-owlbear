@@ -35,15 +35,22 @@
   // State & storage
   // ------------------------------------------------------------------
   const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
-  const S = { mode: 'guest', chars: LS.get('hs.chars', []), cur: null, view: 'home', tab: 'main', step: 0, modal: null, toast: null, spellFilter: 'all', sitePack: null, localPacks: LS.get('hs.packs', []), libPack: LS.get('hs.libPack', null) };
+  const S = { mode: 'guest', chars: LS.get('hs.chars', []), cur: null, view: 'home', tab: 'main', step: 0, modal: null, toast: null, spellFilter: 'all', sitePack: null, localPacks: LS.get('hs.packs', []), libPack: null };
+  try { localStorage.removeItem('hs.libPack'); } catch (e) {}
   const ch = () => (S.view === 'peek' && S.peek ? S.peek.char : S.chars.find((c) => c.id === S.cur));
   const Cl = () => window.Cloud;
   const cloudOn = () => S.mode === 'cloud' && Cl() && Cl().user;
   function save() {
     if (S.view === 'peek') return;                       // DM viewing someone else's sheet: read-only
-    const c = ch(); if (c) c.updated = Date.now();
+    const c = ch(); if (c) { c.updated = Date.now(); if (window.Library) window.Library.beforeSave(c); }
     if (cloudOn()) { Cl().cache(S.chars); if (c) Cl().queueSave(c); }
     else LS.set('hs.chars', S.chars);
+    if (c && window.Library) window.Library.noteChange(c);
+  }
+  // Save one specific character (used by background bookkeeping, e.g. progression history)
+  function persistChar(c) {
+    if (!c || S.view === 'peek' && S.peek && S.peek.char === c) return;
+    if (cloudOn()) { Cl().cache(S.chars); Cl().queueSave(c); } else LS.set('hs.chars', S.chars);
   }
   const charLimit = () => (cloudOn() && Cl().profile ? Cl().profile.characterLimit || 4 : Infinity);
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (k) => { const r = (Math.random() * 16) | 0; return (k === 'x' ? r : (r & 0x3) | 0x8).toString(16); }));
@@ -63,19 +70,23 @@
     }
     return out;
   }
-  function reloadContent() {
+  function contentPacks() {
     const packs = [];
     const all = [S.sitePack, ...S.localPacks.filter((p) => p.enabled !== false).map((p) => p.data)].filter(Boolean);
     const replace = all.reduce((acc, p) => (p.replaceSrd === true ? ['classes','species','backgrounds','feats','spells'] : Array.isArray(p.replaceSrd) ? acc.concat(p.replaceSrd) : acc), []);
     const srd = Object.assign({}, window.SRD_CONTENT);
     for (const k of replace) srd[k] = [];
     packs.push(srd, ...all);
+    return packs;
+  }
+  function reloadContent() {
+    const packs = contentPacks();
     if (S.libPack) packs.push(S.libPack);
     E.loadContent(packs);
   }
   function setLibPack(pack) {
     const key = JSON.stringify(pack || null); if (key === S._libPackKey) return false;
-    S._libPackKey = key; S.libPack = pack; LS.set('hs.libPack', pack); reloadContent(); return true;
+    S._libPackKey = key; S.libPack = pack; reloadContent(); return true;
   }
 
   // ------------------------------------------------------------------
@@ -93,7 +104,7 @@
     else if (S.view === 'auth' && CU) html = CU.viewAuth();
     else if (S.view === 'campaign' && CU) html = CU.viewCampaign();
     else if (S.view === 'admin' && CU) html = CU.viewAdmin();
-    else if (S.view === 'library' && CU) html = CU.viewLibrary();
+    else if ((S.view === 'rules' || S.view === 'library') && window.Library) { S.view = 'rules'; html = window.Library.viewRules(); }
     else if (S.view === 'peek' && S.peek) html = viewSheet(c, sheet);
     else if (S.view === 'home' || !c && S.view !== 'content') html = viewHome();
     else if (S.view === 'content') html = viewContent();
@@ -151,6 +162,7 @@
       <div class="list"><div class="li tap" data-a="iOpen"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/></svg><div class="grow"><b>Initiative tracker</b><div class="small mute">${S.init ? (S.init.local ? 'Quick encounter on this device' : (S.init.role === 'dm' ? 'Running combat in ' : 'In combat · ') + esc(S.init.campaignName || '')) : signed ? 'Run or join combat in your campaigns' : 'Run a quick encounter on this device'}</div></div>${S.init ? '<span class="pill moss">Live</span>' : ''}</div></div>
       <div class="section-title">More</div>
       <div class="list">
+        ${signed && Cl().profile && Cl().profile.isAdmin && window.Library ? `<div class="li tap" data-a="rlSite">${I.book}<div class="grow"><b>Rules Library</b><div class="small mute">Admin · import, version and manage official and homebrew content</div></div><span class="pill gold">Admin</span></div>` : ''}
         <div class="li tap" data-a="go" data-view="content">${I.book}<div class="grow"><b>Content library</b><div class="small mute">Species, classes, feats & spells loaded: ${E.DB.classes.length} classes · ${E.DB.spells.length} spells</div></div></div>
         <label class="li tap">${I.plus}<div class="grow"><b>Import character</b><div class="small mute">From a .json file a player exported</div></div><input type="file" accept=".json,application/json" class="hidden" data-file="importChar"></label>
       </div>
@@ -169,8 +181,9 @@
     <main class="stack">
       <div class="list">
         <div class="li"><div class="grow"><b>SRD 5.2 core</b><div class="small mute">Built in. 2024 rules, CC-BY-4.0.</div></div><span class="pill moss">Active</span></div>
-        <div class="li"><div class="grow"><b>Table content</b><div class="small mute">data/content.json on your site — shared with every player</div></div>${S.sitePack ? '<span class="pill moss">Loaded</span>' : '<span class="pill">Not found</span>'}</div>
-        ${S.localPacks.map((p, i) => `<div class="li"><div class="grow"><b>${esc(p.name)}</b><div class="small mute">This device only · ${packSummary(p.data)}</div></div>
+        <div class="li"><div class="grow"><b>Table content</b><div class="small mute">data/content.json on your site — shared with every player${S.sitePack ? ' · not version-tracked' : ''}</div>${S.sitePack && isAdmin() ? '<button class="btn sm" style="margin-top:6px" data-a="rlImportPack" data-i="site">Import into the Rules Library</button>' : ''}</div>${S.sitePack ? '<span class="pill moss">Loaded</span>' : '<span class="pill">Not found</span>'}</div>
+        ${window.Library && window.Library.state.ready ? `<div class="li"><div class="grow"><b>Rules Library</b><div class="small mute">Version-tracked content shared through your account · ${window.Library.state.items.filter((x) => x.enabled).length} entries</div></div><span class="pill moss">Active</span></div>` : ''}
+        ${S.localPacks.map((p, i) => `<div class="li"><div class="grow"><b>${esc(p.name)}</b><div class="small mute">This device only · not version-tracked · ${packSummary(p.data)}</div>${isAdmin() ? `<button class="btn sm" style="margin-top:6px" data-a="rlImportPack" data-i="${i}">Import into the Rules Library</button>` : ''}</div>
           <button class="btn sm ${p.enabled === false ? '' : 'primary'}" data-a="togglePack" data-i="${i}">${p.enabled === false ? 'Off' : 'On'}</button>
           <button class="btn sm danger" data-a="removePack" data-i="${i}">Remove</button></div>`).join('')}
       </div>
@@ -186,6 +199,7 @@
         <div class="stack-s" style="margin-top:10px">${D[k].map((x) => `<div class="small"><b>${esc(x.name)}</b>${k === 'classes' ? ` <span class="mute">— ${(x.subclasses || []).map((s) => esc(s.name)).join(', ')}</span>` : x.category ? ` <span class="pill">${esc(x.category)}</span>` : ''}</div>`).join('')}</div></details>`).join('')}
     </main>`;
   }
+  const isAdmin = () => !!(cloudOn() && Cl().profile && Cl().profile.isAdmin && window.Library);
   function packSummary(d) { return ['species','classes','subclasses','backgrounds','feats','spells'].filter((k) => d[k] && d[k].length).map((k) => d[k].length + ' ' + k).join(', ') || 'empty'; }
 
   // ------------------------------------------------------------------
@@ -194,7 +208,7 @@
   const STEPS = ['Class', 'Background', 'Species', 'Abilities', 'Choices', 'Equipment', 'Details'];
   function stepDone(i, c, s) {
     if (i === 0) return c.levels.length > 0;
-    if (i === 1) return !!c.background && bgAsiValid(c);
+    if (i === 1) return !!c.background && (!E.rulesProfile(c).backgroundAsi || !((E.DB.idx.backgrounds[c.background] || {}).abilities || []).length || bgAsiValid(c));
     if (i === 2) return !!c.species;
     if (i === 3) return abilitiesValid(c);
     if (i === 4) return s.pending.length === 0;
@@ -226,11 +240,13 @@
   function bClass(c, s) {
     const cur = c.levels[0];
     const curDef = E.DB.idx.classes[cur];
+    const list = E.DB.classes.filter((k) => E.offered(k, c) || k.id === cur);
     return `
       <div><h2>Choose a class</h2><p class="mute small" style="margin:4px 0 0">Your class sets your hit points, proficiencies and the features you gain each level.</p></div>
-      <div class="stack-s">${E.DB.classes.map((k) => `
+      ${window.Library ? window.Library.rulesetPicker(c) : ''}
+      <div class="stack-s">${list.map((k) => `
         <div class="card pick row ${k.id === cur ? 'on' : ''}" data-a="setClass" data-id="${k.id}">
-          <div class="grow"><div class="row"><b class="serif" style="font-size:17px">${esc(k.name)}</b>${k.library ? '<span class="pill violet">Table Library</span>' : ''}<span class="pill">d${k.hitDie}</span>${(k.primary || []).map((a) => `<span class="pill gold">${ABS[a]}</span>`).join('')}${k.caster ? '<span class="pill violet">Spells</span>' : ''}</div>
+          <div class="grow"><div class="row"><b class="serif" style="font-size:17px">${esc(k.name)}</b>${badge(k, c)}<span class="pill">d${k.hitDie}</span>${(k.primary || []).map((a) => `<span class="pill gold">${ABS[a]}</span>`).join('')}${k.caster ? '<span class="pill violet">Spells</span>' : ''}</div>
           <div class="small mute" style="margin-top:3px">${esc(k.blurb || '')}</div></div><div class="check"></div>
         </div>`).join('')}</div>
       ${curDef ? `
@@ -240,6 +256,16 @@
       <div class="section-title">${esc(curDef.name)} choices</div>
       ${renderChoices(s.choices.filter((x) => x.key.startsWith('cls:' + cur) || x.key.startsWith('subclass:' + cur) || x.key.startsWith('sub:' + cur)), s) || '<div class="mute small">No choices yet.</div>'}
       ${classSummary(curDef)}` : ''}`;
+  }
+  // Where a pickable entry comes from (DM's table, homebrew, 2014 rules…)
+  function badge(x, c) {
+    const l = x && x._lib; if (!l) return x && x.library ? '<span class="pill violet">Table Library</span>' : '';
+    const out = [];
+    if (l.campaignId) out.push('<span class="pill violet">Table Library</span>');
+    else if (window.Library) { const src = window.Library.state.sources[l.sourceId]; if (src && src.kind !== 'srd' && src.kind !== 'official') out.push(`<span class="pill violet">${esc(src.kind === 'homebrew' || src.kind === 'hand-made' ? 'Homebrew' : src.name)}</span>`); }
+    const rs = E.rulesetsFor(c || ch());
+    if (rs.length > 1 || l.rules !== '2024') out.push(`<span class="pill ${l.rules === '2014' ? 'sky' : ''}">${l.rules}</span>`);
+    return out.join('');
   }
   function classSummary(d) {
     return `<details class="card"><summary class="row"><b class="grow">${esc(d.name)} at a glance</b><span class="pill">Level guide</span></summary>
@@ -253,32 +279,33 @@
   function bgAsiValid(c) { const v = Object.values(c.bgAsi || {}); const t = v.reduce((a, b) => a + b, 0); return t === 3; }
   function bBackground(c, s) {
     const bg = E.DB.idx.backgrounds[c.background];
+    const bgAsi = E.rulesProfile(c).backgroundAsi;
     return `
-      <div><h2>Choose a background</h2><p class="mute small" style="margin:4px 0 0">Your background raises ability scores, grants an Origin feat, two skills and a tool.</p></div>
-      <div class="stack-s">${E.DB.backgrounds.map((b) => `
+      <div><h2>Choose a background</h2><p class="mute small" style="margin:4px 0 0">${bgAsi ? 'Your background raises ability scores, grants an Origin feat, two skills and a tool.' : 'Your background grants skills, tools and equipment.'}</p></div>
+      <div class="stack-s">${E.DB.backgrounds.filter((b) => E.offered(b, c) || b.id === c.background).map((b) => `
         <div class="card pick row ${b.id === c.background ? 'on' : ''}" data-a="setBg" data-id="${b.id}">
-          <div class="grow"><b class="serif" style="font-size:17px">${esc(b.name)}</b>
+          <div class="grow"><b class="serif" style="font-size:17px">${esc(b.name)}</b>${badge(b, c)}
           <div class="small mute">${(b.abilities || []).map((a) => ABS[a]).join(' · ')} — ${esc((E.DB.idx.feats[b.feat] || {}).name || '')} — ${(b.skills || []).map((k) => E.SKILLS[k] ? E.SKILLS[k][0] : k).join(', ')}</div></div><div class="check"></div>
         </div>`).join('')}</div>
-      ${bg ? `
+      ${bg && bgAsi && (bg.abilities || []).length ? `
       <div class="section-title">Ability increases</div>
       <div class="card stack-s">
         <div class="seg"><button class="${c.bgMode !== 'spread' ? 'on' : ''}" data-a="bgMode" data-m="split">+2 and +1</button><button class="${c.bgMode === 'spread' ? 'on' : ''}" data-a="bgMode" data-m="spread">+1 to all three</button></div>
         ${c.bgMode === 'spread' ? `<div class="small mute">+1 to ${bg.abilities.map((a) => ABN[a]).join(', ')}.</div>` : `
         <div class="small mute">+2 to</div><div class="chips">${bg.abilities.map((a) => `<button class="chip ${c.bgTwo === a ? 'on' : ''}" data-a="bgPick" data-k="two" data-ab="${a}">${ABN[a]}</button>`).join('')}</div>
         <div class="small mute">+1 to</div><div class="chips">${bg.abilities.map((a) => `<button class="chip ${c.bgOne === a ? 'on' : ''} ${c.bgTwo === a ? 'dis' : ''}" data-a="bgPick" data-k="one" data-ab="${a}">${ABN[a]}</button>`).join('')}</div>`}
-      </div>
-      <div class="section-title">${esc(bg.name)} grants</div>
-      <div class="card kv"><span class="k">Skills</span><span>${bg.skills.map((k) => E.SKILLS[k][0]).join(', ')}</span><span class="k">Tool</span><span>${esc(bg.tool || '—')}</span><span class="k">Feat</span><span>${esc((E.DB.idx.feats[bg.feat] || {}).name || '—')}</span><span class="k">Gear</span><span>${esc(bg.equipment || '—')}</span></div>
+      </div>` : ''}
+      ${bg ? `<div class="section-title">${esc(bg.name)} grants</div>
+      <div class="card kv"><span class="k">Skills</span><span>${(bg.skills || []).map((k) => E.SKILLS[k] ? E.SKILLS[k][0] : k).join(', ')}</span><span class="k">Tool</span><span>${esc(bg.tool || '—')}</span><span class="k">Feat</span><span>${esc((E.DB.idx.feats[bg.feat] || {}).name || '—')}</span><span class="k">Gear</span><span>${esc(bg.equipment || '—')}</span></div>
       ${renderChoices(s.choices.filter((x) => x.key.startsWith('bg')), s)}` : ''}`;
   }
   function bSpecies(c, s) {
     const sp = E.DB.idx.species[c.species];
     return `
       <div><h2>Choose a species</h2><p class="mute small" style="margin:4px 0 0">Your species sets your size, speed and special traits.</p></div>
-      <div class="stack-s">${E.DB.species.map((x) => `
+      <div class="stack-s">${E.DB.species.filter((x) => E.offered(x, c) || x.id === c.species).map((x) => `
         <div class="card pick row ${x.id === c.species ? 'on' : ''}" data-a="setSpecies" data-id="${x.id}">
-          <div class="grow"><div class="row"><b class="serif" style="font-size:17px">${esc(x.name)}</b>${x.library ? '<span class="pill violet">Table Library</span>' : ''}<span class="pill">${esc(x.size || 'Medium')}</span><span class="pill">${x.speed || 30} ft</span></div>
+          <div class="grow"><div class="row"><b class="serif" style="font-size:17px">${esc(x.name)}</b>${badge(x, c)}<span class="pill">${esc(x.size || 'Medium')}</span><span class="pill">${x.speed || 30} ft</span></div>
           <div class="small mute" style="margin-top:3px">${esc(x.blurb || (x.features || []).map((f) => f.name).join(', '))}</div></div><div class="check"></div>
         </div>`).join('')}</div>
       ${sp ? `<div class="section-title">${esc(sp.name)} traits</div>
@@ -353,7 +380,7 @@
     const d = c.def; const v = c.value; const n = c.n;
     const vals = Array.isArray(v) ? v : v ? [v] : [];
     const label = d.label || c.source;
-    const count = d.type === 'asi' ? '' : d.type === 'spells' ? `<span class="pill ember">${n} to choose</span>` : `<span class="pill ${vals.length >= n ? 'moss' : 'ember'}">${vals.length}/${n}</span>`;
+    const count = d.type === 'asi' || d.type === 'asiOrFeat' ? '' : d.type === 'spells' ? `<span class="pill ember">${n} to choose</span>` : `<span class="pill ${vals.length >= n ? 'moss' : 'ember'}">${vals.length}/${n}</span>`;
     let body = '';
     const kk = esc(c.key);
     switch (d.type) {
@@ -370,14 +397,25 @@
       case 'ability':
         body = `<div class="chips">${(d.from || AB).map((a) => `<button class="chip ${vals.includes(a) ? 'on' : ''}" data-a="pick" data-key="${kk}" data-id="${a}" data-n="${n}">${ABN[a]} (${s.scores[a]})</button>`).join('')}</div>`; break;
       case 'option':
-        body = `<div class="stack-s">${(c.options || []).map((o) => `<div class="card tight pick row ${vals.includes(o.id) ? 'on' : ''}" data-a="pick" data-key="${kk}" data-id="${o.id}" data-n="${n}"><div class="grow"><b>${esc(o.name)}</b>${o.desc ? `<div class="small mute">${esc(o.desc)}</div>` : ''}</div><div class="check"></div></div>`).join('')}</div>`; break;
+        body = `<div class="stack-s">${(c.options || []).filter((o) => vals.includes(o.id) || (!o.hidden && E.offered(o, ch()))).map((o) => { const on = vals.includes(o.id); const ok = on || !o.prereq || E.featAllowed(o, s);
+          return `<div class="card tight pick row ${on ? 'on' : ''} ${ok ? '' : 'disabled'}" ${ok ? `data-a="pick" data-key="${kk}" data-id="${o.id}" data-n="${n}"` : ''}><div class="grow"><b>${esc(o.name)}</b>${badge(o)}${o.prereq && o.prereq.text ? ` <span class="pill">${esc(o.prereq.text)}</span>` : ''}${o.desc ? `<div class="small mute">${esc(o.desc)}</div>` : ''}</div><div class="check"></div></div>`; }).join('')}</div>`; break;
       case 'feat': {
         const taken = s.features.filter((f) => f.feat).map((f) => f.name);
-        const feats = E.DB.feats.filter((f) => f.category === d.category);
+        const feats = E.DB.feats.filter((f) => f.category === d.category && (vals.includes(f.id) || E.offered(f, ch())));
         body = `<div class="stack-s">${feats.map((f) => {
           const on = vals.includes(f.id); const ok = E.featAllowed(f, s) && (f.repeatable || on || !taken.includes(f.name));
-          return `<div class="card tight pick row ${on ? 'on' : ''} ${ok ? '' : 'disabled'}" ${ok ? `data-a="pick" data-key="${kk}" data-id="${f.id}" data-n="1" data-single="1"` : ''}><div class="grow"><b>${esc(f.name)}</b>${f.prereq && f.prereq.text ? ` <span class="pill">${esc(f.prereq.text)}</span>` : ''}<div class="small mute">${esc(f.desc)}</div></div><div class="check"></div></div>`;
+          return `<div class="card tight pick row ${on ? 'on' : ''} ${ok ? '' : 'disabled'}" ${ok ? `data-a="pick" data-key="${kk}" data-id="${f.id}" data-n="1" data-single="1"` : ''}><div class="grow"><b>${esc(f.name)}</b>${badge(f)}${f.prereq && f.prereq.text ? ` <span class="pill">${esc(f.prereq.text)}</span>` : ''}<div class="small mute">${esc(f.desc)}</div></div><div class="check"></div></div>`;
         }).join('')}</div>`; break;
+      }
+      case 'asiOrFeat': {
+        const cur = v || {}; const mode = cur.feat || S.asiFeat === c.key ? 'feat' : 'asi';
+        const ab = cur.abilities || {}; const tot = Object.values(ab).reduce((a, b) => a + b, 0);
+        const taken = s.features.filter((f) => f.feat).map((f) => f.name);
+        const feats = E.DB.feats.filter((f) => (f.category === (d.category || 'general') || (d.categories || []).includes(f.category)) && (cur.feat === f.id || E.offered(f, ch())));
+        body = `<div class="seg"><button class="${mode === 'asi' ? 'on' : ''}" data-a="asiOrFeat" data-key="${kk}" data-m="asi">Ability scores</button><button class="${mode === 'feat' ? 'on' : ''}" data-a="asiOrFeat" data-key="${kk}" data-m="feat">A feat</button></div>
+          ${mode === 'asi' ? `<div class="small mute">Spend 2 points (${2 - tot} left). Max 20.</div><div class="score-grid">${AB.map((a) => `<div class="score-cell"><div class="ab">${ABS[a]}</div><div class="fin" style="font-size:20px">${s.scores[a]}</div><div class="stepper"><button data-a="asi2" data-key="${kk}" data-ab="${a}" data-d="-1">−</button><b>+${ab[a] || 0}</b><button data-a="asi2" data-key="${kk}" data-ab="${a}" data-d="1">+</button></div></div>`).join('')}</div>`
+          : `<div class="stack-s">${feats.map((f) => { const on = cur.feat === f.id; const ok = E.featAllowed(f, s) && (f.repeatable || on || !taken.includes(f.name)); return `<div class="card tight pick row ${on ? 'on' : ''} ${ok ? '' : 'disabled'}" ${ok ? `data-a="asiFeatPick" data-key="${kk}" data-id="${f.id}"` : ''}><div class="grow"><b>${esc(f.name)}</b>${badge(f)}${f.prereq && f.prereq.text ? ` <span class="pill">${esc(f.prereq.text)}</span>` : ''}<div class="small mute">${esc(f.desc)}</div></div><div class="check"></div></div>`; }).join('')}</div>`}`;
+        break;
       }
       case 'asi': {
         const cur = v || {}; const tot = Object.values(cur).reduce((a, b) => a + b, 0);
@@ -387,7 +425,7 @@
         body = `<div class="row wrap">${vals.map((id) => `<span class="pill violet">${esc((E.DB.idx.spells[id] || { name: id }).name)}</span>`).join('')}<button class="btn sm primary" data-a="spellChoice" data-key="${kk}">Choose ${d.level === 0 ? 'cantrips' : 'spell'}</button></div>`; break;
       case 'subclass': {
         const k = E.DB.idx.classes[c.scope.cls];
-        body = `<div class="stack-s">${((k && k.subclasses) || []).map((sc) => `<div class="card tight pick row ${v === sc.id ? 'on' : ''}" data-a="setSub" data-cls="${k.id}" data-id="${sc.id}"><div class="grow"><b>${esc(sc.name)}</b><div class="small mute">${esc(sc.blurb || (sc.features || []).map((f) => f.name).join(', '))}</div></div><div class="check"></div></div>`).join('')}</div>`; break;
+        body = `<div class="stack-s">${((k && k.subclasses) || []).filter((sc) => v === sc.id || E.offered(sc, ch())).map((sc) => `<div class="card tight pick row ${v === sc.id ? 'on' : ''}" data-a="setSub" data-cls="${k.id}" data-id="${sc.id}"><div class="grow"><b>${esc(sc.name)}</b>${badge(sc)}<div class="small mute">${esc(sc.blurb || (sc.features || []).map((f) => f.name).join(', '))}</div></div><div class="check"></div></div>`).join('')}</div>`; break;
       }
       case 'spells':
         body = `<button class="btn sm primary" data-a="spellPick" data-cls="${c.cls}">Choose spells</button>`; break;
@@ -426,7 +464,7 @@
         <div class="vital"><div class="l">Speed</div><div class="v">${s.speed}</div></div>
       </div>
     </div>
-    <main>${window.InitUI && !peek ? window.InitUI.banner() : ''}${s.pending.length && !peek && ['main','features','actions'].includes(S.tab) ? `<button class="pending-banner" style="width:100%;text-align:left" data-a="choices"><span class="serif" style="font-size:22px;color:var(--ember2)">${s.pending.length}</span><span class="grow"><b>choice${s.pending.length > 1 ? 's' : ''} waiting</b><div class="small mute">${esc(s.pending.slice(0, 3).map((p) => p.def.label || p.source).join(' · '))}</div></span>${I.back.replace('M15 18l-6-6 6-6', 'M9 18l6-6-6-6')}</button>` : ''}
+    <main>${window.InitUI && !peek ? window.InitUI.banner() : ''}${window.Library && !peek && ['main', 'features'].includes(S.tab) ? window.Library.sheetBanners(c, s) : ''}${s.pending.length && !peek && ['main','features','actions'].includes(S.tab) ? `<button class="pending-banner" style="width:100%;text-align:left" data-a="choices"><span class="serif" style="font-size:22px;color:var(--ember2)">${s.pending.length}</span><span class="grow"><b>choice${s.pending.length > 1 ? 's' : ''} waiting</b><div class="small mute">${esc(s.pending.slice(0, 3).map((p) => p.def.label || p.source).join(' · '))}</div></span>${I.back.replace('M15 18l-6-6 6-6', 'M9 18l6-6-6-6')}</button>` : ''}
       ${body}</main>
     <nav class="tabbar"><div class="inner">${tabs.map(([id, n, ic]) => `<button class="${S.tab === id ? 'on' : ''}" data-a="tab" data-t="${id}">${ic}<span>${n}</span></button>`).join('')}</div></nav>`;
   }
@@ -459,7 +497,7 @@
     </div>
     <div class="section-title">Conditions</div>
     <div class="chips">${Object.keys(E.DB.conditions).filter((k) => k !== 'Exhaustion').map((k) => `<button class="chip ${c.conditions.includes(k) ? 'on' : ''}" data-a="cond" data-k="${k}">${k}</button>`).join('')}</div>
-    <div class="card row" style="margin-top:8px"><div class="grow"><b>Exhaustion</b><div class="small mute">${c.exhaustion ? `−${c.exhaustion * 2} to d20 Tests, −${c.exhaustion * 5} ft Speed` : 'None'}</div></div><div class="counter"><button data-a="exh" data-d="-1">−</button><span class="n">${c.exhaustion}</span><button data-a="exh" data-d="1">+</button></div></div>
+    <div class="card row" style="margin-top:8px"><div class="grow"><b>Exhaustion</b><div class="small mute">${exhText(c)}</div></div><div class="counter"><button data-a="exh" data-d="-1">−</button><span class="n">${c.exhaustion}</span><button data-a="exh" data-d="1">+</button></div></div>
     ${c.conditions.length ? `<div class="stack-s" style="margin-top:8px">${c.conditions.map((k) => `<div class="card tight small"><b>${k}:</b> <span class="mute">${esc(E.DB.conditions[k] || '')}</span></div>`).join('')}</div>` : ''}
     <div class="section-title">Proficiencies</div>
     <div class="card kv">
@@ -547,14 +585,20 @@
     ${S.view === 'peek' ? '' : `<button class="btn block custom-add" data-a="custNew" data-t="spell">${I.plus} Add a spell from another book</button>`}`;
   }
 
+  function exhText(c) {
+    const n = c.exhaustion || 0; if (!n) return 'None';
+    if (E.rulesProfile(c).exhaustion === '2014') return ['', 'Disadvantage on ability checks', '+ Speed halved', '+ Disadvantage on attacks and saves', '+ Hit point maximum halved', '+ Speed reduced to 0', 'Death'][n] + ' (2014 rules: track by hand)';
+    return `−${n * 2} to d20 Tests, −${n * 5} ft Speed`;
+  }
   function tFeatures(c, s) {
     const groups = {};
     for (const f of s.features) { const g = f.feat ? 'Feats' : f.source; (groups[g] = groups[g] || []).push(f); }
     return `
     <div class="row" style="margin-top:12px"><span class="grow small mute">${s.features.length} features</span>${S.view === 'peek' ? '' : `<button class="btn sm" data-a="custNew" data-t="feature">${I.plus} Custom</button>`}<button class="btn sm" data-a="choices" data-all="1">Edit all choices</button></div>
     ${s.columns.length ? `<div class="row wrap" style="margin-top:10px">${s.columns.map((k) => `<span class="pill gold">${esc(k.name)}: <b>${esc(k.value)}</b></span>`).join('')}</div>` : ''}
+    ${window.Library ? window.Library.manualCard(s) : ''}
     ${Object.entries(groups).map(([g, fs]) => `<div class="section-title">${esc(g)}</div><div class="list">${fs.map((f) => `
-      <details class="li" style="display:block${f.sub ? ';padding-left:28px' : ''}"><summary class="row"><b class="grow">${esc(f.name)}</b>${f.custom ? '<span class="pill violet">Custom</span>' : ''}${f.level && !f.feat ? `<span class="pill">Lv ${f.level}</span>` : ''}${f.act ? `<span class="pill ember">${esc(TIME[f.act] || 'Special')}</span>` : ''}</summary>
+      <details class="li" style="display:block${f.sub ? ';padding-left:28px' : ''}"><summary class="row"><b class="grow">${esc(f.name)}</b>${f.custom ? '<span class="pill violet">Custom</span>' : ''}${f.auto === 'manual' ? '<span class="pill ember" title="Not automated: track it yourself">By hand</span>' : f.auto === 'partial' ? '<span class="pill gold" title="Partly automated">Partly auto</span>' : ''}${f.level && !f.feat ? `<span class="pill">Lv ${f.level}</span>` : ''}${f.act ? `<span class="pill ember">${esc(TIME[f.act] || 'Special')}</span>` : ''}</summary>
       ${f.custom ? `<div class="rules feat-desc">${rich(f.desc) || '<p class="mute">No description.</p>'}</div>${customCtl(f, s)}` : `<div class="feat-desc">${esc(f.desc)}</div>`}</details>`).join('')}</div>`).join('')}
     ${S.view === 'peek' ? '' : `<button class="btn block custom-add" data-a="custNew" data-t="feature">${I.plus} Add a feature, feat or ability from another book</button>`}`;
   }
@@ -739,7 +783,7 @@
     const lab = (t, hint) => `<label class="small mute">${t}${hint ? ` <span class="tiny">· ${hint}</span>` : ''}</label>`;
     const chk = (field, t) => `<label class="row small"><input type="checkbox" style="width:auto" ${d[field] ? 'checked' : ''} data-cb="${field}" data-bool="1"> ${t}</label>`;
     const lib = m.target === 'library';
-    const libCount = !lib && !m.edit && window.CampaignUI ? window.CampaignUI.libraryCount() : 0;
+    const libCount = !lib && !m.edit && window.Library ? window.Library.extrasCount() : 0;
     const head = (libCount ? `<button class="card row tap lib-cta" data-a="libPick"><div class="grow" style="text-align:left"><b>Choose from your DM's Table Library</b><div class="small mute">${libCount} entr${libCount === 1 ? 'y' : 'ies'} ready to add</div></div><span class="pill gold">Browse</span></button><div class="tiny mute center">or make your own</div>` : '')
       + (m.edit ? '' : `<div class="seg ${lib ? 'wrap' : ''}">${[['feature', 'Feature / feat'], ['spell', 'Spell'], ['weapon', 'Weapon']].concat(lib ? [['class', 'Class'], ['subclass', 'Subclass'], ['species', 'Species']] : []).map(([v, n]) => `<button class="${kind === v ? 'on' : ''}" data-a="custKind" data-v="${v}">${n}</button>`).join('')}</div>`);
     const lvlField = `${lab('Unlocks at character level', 'optional · good for subclass features')}<input type="number" inputmode="numeric" min="0" max="20" value="${Number(d.minLevel) || ''}" placeholder="Always" data-cb="minLevel">`;
@@ -827,11 +871,12 @@
         ${lvlField}`;
     }
     const title = lib ? (m.edit ? 'Edit library entry' : 'New library entry') : m.edit ? 'Edit custom ' + (kind === 'spell' ? 'spell' : 'entry') : 'Add your own';
-    const intro = lib ? `<p class="small mute">Players in ${esc(m.campaignName || 'this campaign')} can add this to their characters. Edits you make later reach their sheets too.</p>`
-      : d.lib ? `<p class="small mute">From your DM's Table Library. If your DM changes it, their version replaces your edits.</p>`
+    const intro = lib ? `<p class="small mute">${m.scope === 'site' ? 'Shared with every campaign.' : `Players in ${esc(m.campaignName || 'this campaign')} can add this to their characters.`} Each save is a new version; players see an update they can review before it changes their sheet.</p>
+        <div class="row" style="gap:8px"><span class="small mute grow">Ruleset</span><div class="seg">${['2024', '2014'].map((r) => `<button class="${(m.rules || '2024') === r ? 'on' : ''}" data-a="rlHandRules" data-v="${r}">${r}</button>`).join('')}</div></div>`
+      : d.lib ? `<p class="small mute">From your DM's Table Library. If your DM changes it, you'll be offered the update to review.</p>`
       : m.edit ? '' : `<p class="small mute">For things from other books your table uses. They work like everything else on the sheet: rolls, uses and rests.</p>`;
     const foot = lib
-      ? `${m.edit ? `<button class="btn danger" data-a="libDel" data-id="${esc(d.id)}">Delete</button>` : `<button class="btn" data-a="custSave" data-more="1">Save + next</button>`}<button class="btn primary grow" data-a="custSave">Save</button>`
+      ? `${m.edit ? `<button class="btn danger" data-a="libDel" data-id="${esc(m.itemId || d.id)}">Disable</button>` : `<button class="btn" data-a="custSave" data-more="1">Save + next</button>`}<button class="btn primary grow" data-a="custSave">Save</button>`
       : `${m.edit ? `<button class="btn danger" data-a="custDel" data-id="${esc(d.id)}">Delete</button>` : ''}<button class="btn primary grow" data-a="custSave">${m.edit ? 'Save' : 'Add to sheet'}</button>`;
     return shell(title, `<div class="stack-s">${head}${intro}${body}</div>`, foot, { full: true });
   }
@@ -871,6 +916,9 @@
         <div class="li tap" data-a="iOpen"><b class="grow">Initiative tracker</b><span class="small mute">${S.init ? 'Room ' + esc(S.init.code) : 'Join or run'}</span></div>
         <div class="li tap" data-a="editBuild"><b class="grow">Edit in builder</b></div>
         <div class="li tap" data-a="choices" data-all="1"><b class="grow">All choices</b><span class="small mute">${s.choices.length}</span></div>
+        ${window.Library ? `<div class="li tap" data-a="rlHistory"><b class="grow">Progression history</b><span class="small mute">${(c.history || []).length} entries</span></div>
+        <div class="li tap" data-a="rlRuleset"><b class="grow">Ruleset</b><span class="small mute">${esc(c.ruleset || 'not set')}${c.rulesetReview ? ' · review' : ''}</span></div>
+        ${window.Library.updatesFor(c).length ? `<div class="li tap" data-a="rlUpdates"><b class="grow">Rules updates</b><span class="pill gold">${window.Library.updatesFor(c).length}</span></div>` : ''}` : ''}
         <div class="li tap" data-a="levelDown"><b class="grow">Remove last level</b><span class="small mute">${s.total ? 'Level ' + s.total + ' → ' + (s.total - 1) : ''}</span></div>
         <div class="li tap" data-a="export"><b class="grow">Export .json</b></div>
         <div class="li tap" data-a="go" data-view="content"><b class="grow">Content library</b></div>
@@ -892,10 +940,10 @@
       case 'custom': return viewCustom(m, c, s);
       case 'additem': {
         const q = (m.q || '').toLowerCase(); const cat = m.cat || 'weapon';
-        const src = cat === 'weapon' ? E.DB.weapons : cat === 'armor' ? E.DB.armor : E.DB.gear;
-        const items = src.filter((x) => !q || x.name.toLowerCase().includes(q));
+        const src = cat === 'weapon' ? E.DB.weapons : cat === 'armor' ? E.DB.armor : cat === 'magic' ? (E.DB.magicItems || []) : E.DB.gear;
+        const items = E.offer(src, c).filter((x) => !q || x.name.toLowerCase().includes(q));
         return shell('Add item', `
-          <div class="seg">${[['weapon', 'Weapons'], ['armor', 'Armor'], ['gear', 'Gear'], ['custom', 'Custom']].map(([k, n]) => `<button class="${cat === k ? 'on' : ''}" data-a="itemCat" data-k="${k}">${n}</button>`).join('')}</div>
+          <div class="seg">${[['weapon', 'Weapons'], ['armor', 'Armor'], ['gear', 'Gear']].concat((E.DB.magicItems || []).length ? [['magic', 'Magic']] : []).concat([['custom', 'Custom']]).map(([k, n]) => `<button class="${cat === k ? 'on' : ''}" data-a="itemCat" data-k="${k}">${n}</button>`).join('')}</div>
           ${cat === 'custom' ? customItemForm(m) : `
           <div class="search" style="margin-top:10px">${I.search}<input id="itemQ" value="${esc(m.q || '')}" placeholder="Search" data-live="itemQ"></div>
           <div class="list" style="margin-top:10px">${items.map((x) => `<div class="li tap" data-a="addRef" data-id="${x.id}"><div class="grow"><b>${esc(x.name)}</b><div class="small mute">${x.kind === 'weapon' ? `${x.dmg} ${x.type} · ${E.titleCase(x.cat)} · ${E.titleCase(x.mastery)}` : x.kind === 'armor' ? `AC ${x.ac} · ${E.titleCase(x.cat)}` : x.kind === 'shield' ? '+2 AC' : ''}</div></div>${I.plus}</div>`).join('')}</div>`}`,
@@ -927,6 +975,7 @@
         </div>`);
       }
     }
+    if (/^rl[A-Z]/.test(m.type || '') && window.Library) return window.Library.modal(m);
     return window.CampaignUI ? window.CampaignUI.modal(m) : '';
   }
 
@@ -934,7 +983,7 @@
     if (m.step === 'class') {
       const cur = s.classes;
       const next = s.total + 1;
-      const others = E.DB.classes.filter((k) => !cur.find((x) => x.id === k.id));
+      const others = E.offer(E.DB.classes, c).filter((k) => !cur.find((x) => x.id === k.id));
       const preview = (d, lvl) => (d.features || []).filter((f) => f.level === lvl).map((f) => f.name).join(', ') || '—';
       return shell(s.total ? `Level ${next}` : 'Level 1', `
         ${s.pending.length ? `<button class="pending-banner" style="width:100%;text-align:left;margin:0 0 12px" data-a="choices"><span class="grow"><b>${s.pending.length} open choice${s.pending.length > 1 ? 's' : ''} from earlier levels</b><div class="small mute">Tap to finish them first (optional)</div></span></button>` : ''}
@@ -953,7 +1002,8 @@
         <div class="grid2">
           <div class="card pick center ${m.hp === avg && !m.rolled ? 'on' : ''}" data-a="luHp" data-v="${avg}"><div class="serif" style="font-size:30px;font-weight:700">${avg + con}</div><div class="small mute">Take average (${avg})</div></div>
           <div class="card pick center ${m.rolled ? 'on' : ''}" data-a="luRoll" data-d="${d.hitDie}"><div class="serif" style="font-size:30px;font-weight:700">${m.rolled ? m.hp + con : '🎲'}</div><div class="small mute">${m.rolled ? 'Rolled ' + m.hp : 'Roll d' + d.hitDie}</div></div>
-        </div>`, `<button class="btn primary block" data-a="luConfirm" ${m.hp ? '' : 'disabled'}>Confirm level ${s.total + 1}</button>`, { full: true });
+        </div>
+        ${window.Library ? `<div style="margin-top:14px">${window.Library.levelUpPreview(c, s, m.cls, m.hp)}</div>` : ''}`, `<button class="btn primary block" data-a="luConfirm" ${m.hp ? '' : 'disabled'}>Confirm level ${s.total + 1}</button>`, { full: true });
     }
     // step: done — show new features & choices
     const k = s.classes.find((x) => x.id === m.cls);
@@ -1057,7 +1107,7 @@
     const a = 1 + Math.floor(Math.random() * 20), b = 1 + Math.floor(Math.random() * 20);
     const nat = mode === 'adv' ? Math.max(a, b) : mode === 'dis' ? Math.min(a, b) : a;
     const c = ch();
-    const exh = c && c.exhaustion ? -2 * c.exhaustion : 0;
+    const exh = c && c.exhaustion && E.rulesProfile(c).exhaustion !== '2014' ? -2 * c.exhaustion : 0;
     const total = nat + bonus + exh;
     const how = `${mode ? (mode === 'adv' ? 'Adv' : 'Dis') + ` [${a}, ${b}] → ` : 'd20 '}${nat} ${sign(bonus)}${exh ? ` ${exh} exhaustion` : ''}`;
     showToast({ what: label, total, how, d20: { label, bonus, crit }, crit: nat >= crit, fail: nat === 1 });
@@ -1079,15 +1129,15 @@
     tab: (d) => { S.tab = d.t; window.scrollTo(0, 0); render(); },
     close: () => closeModal(), scrim: (d, el, e) => { if (e.target === el) closeModal(); },
     toastClose: () => { S.toast = null; render(); },
-    newChar: () => { if (S.chars.length >= charLimit()) return flash(`You can have up to ${charLimit()} characters.`); const c = E.newCharacter(); c.id = uuid(); c.bgMode = 'split'; c.std = {}; S.chars.push(c); S.cur = c.id; S.view = 'builder'; S.step = 0; commit(); },
+    newChar: () => { if (S.chars.length >= charLimit()) return flash(`You can have up to ${charLimit()} characters.`); const c = E.newCharacter(); c.id = uuid(); c.bgMode = 'split'; c.std = {}; c.ruleset = '2024'; c.libraryMigrated = 1; S.chars.push(c); S.cur = c.id; S.view = 'builder'; S.step = 0; commit(); },
     openChar: (d) => { S.cur = d.id; const c = ch(); S.view = c.levels.length && c.species && c.background ? 'sheet' : 'builder'; S.tab = 'main'; S.step = 0; window.scrollTo(0, 0); render(); },
     step: (d) => { S.step = Number(d.i); window.scrollTo(0, 0); render(); },
     builderExit: () => { const c = ch(); S.view = c.levels.length ? 'sheet' : 'home'; render(); },
-    finishBuild: () => { const c = ch(); if (!c.levels.length) return flash('Choose a class first.'); if (!c.name) c.name = 'Unnamed hero'; S.view = 'sheet'; S.tab = 'main'; window.scrollTo(0, 0); commit(); },
+    finishBuild: () => { const c = ch(); if (!c.levels.length) return flash('Choose a class first.'); if (!c.name) c.name = 'Unnamed hero'; if (!c.ruleset) c.ruleset = '2024'; if (window.Library && !c.historyState) window.Library.recordCreate(c); S.view = 'sheet'; S.tab = 'main'; window.scrollTo(0, 0); commit(); },
     editBuild: () => { S.modal = null; S.view = 'builder'; S.step = 0; render(); },
     setClass: (d) => { const c = ch(); const n = Math.max(1, c.levels.length); if (c.levels[0] === d.id) return; c.levels = Array(n).fill(d.id); c.hpRolls = []; c.subclasses = {}; c.spells = {}; c.masteries = []; commit(); },
     startLevel: (d) => { const c = ch(); if (!c.levels.length) return; const n = Math.min(20, Math.max(1, c.levels.length + Number(d.d))); const id = c.levels[0]; c.levels = Array(n).fill(id); c.hp.current = null; commit(); },
-    setBg: (d) => { const c = ch(); c.background = d.id; c.bgTwo = null; c.bgOne = null; applyBg(c); commit(); },
+    setBg: (d) => { const c = ch(); c.background = d.id; c.bgTwo = null; c.bgOne = null; applyBg(c); if (!E.rulesProfile(c).backgroundAsi) c.bgAsi = {}; commit(); },
     bgMode: (d) => { const c = ch(); c.bgMode = d.m; applyBg(c); commit(); },
     bgPick: (d) => { const c = ch(); if (d.k === 'two') { c.bgTwo = d.ab; if (c.bgOne === d.ab) c.bgOne = null; } else if (c.bgTwo !== d.ab) c.bgOne = d.ab; applyBg(c); commit(); },
     setSpecies: (d) => { ch().species = d.id; commit(); },
@@ -1108,6 +1158,15 @@
       if (nv < 0 || nv > 2) return; if (delta > 0 && tot >= 2) return flash('2 points max.');
       if (delta > 0 && sheet.scores[d.ab] >= 20) return flash('Already at 20.');
       cur[d.ab] = nv; if (!nv) delete cur[d.ab]; c.choices[d.key] = cur; commit();
+    },
+    asiOrFeat: (d) => { const c = ch(); if (d.m === 'feat') { S.asiFeat = d.key; if (c.choices[d.key] && c.choices[d.key].abilities) c.choices[d.key] = null; } else { S.asiFeat = null; if (c.choices[d.key] && c.choices[d.key].feat) c.choices[d.key] = null; } commit(); },
+    asiFeatPick: (d) => { const c = ch(); const cur = c.choices[d.key] || {}; c.choices[d.key] = cur.feat === d.id ? null : { feat: d.id }; S.asiFeat = d.key; commit(); },
+    asi2: (d) => {
+      const c = ch(); const cur = Object.assign({}, (c.choices[d.key] || {}).abilities || {}); const tot = Object.values(cur).reduce((a, b) => a + b, 0);
+      const delta = Number(d.d); const nv = (cur[d.ab] || 0) + delta;
+      if (nv < 0 || nv > 2) return; if (delta > 0 && tot >= 2) return flash('2 points max.');
+      if (delta > 0 && sheet.scores[d.ab] >= 20) return flash('Already at 20.');
+      cur[d.ab] = nv; if (!nv) delete cur[d.ab]; c.choices[d.key] = Object.keys(cur).length ? { abilities: cur } : null; commit();
     },
     setSub: (d) => { const c = ch(); c.subclasses[d.cls] = c.subclasses[d.cls] === d.id ? undefined : d.id; commit(); },
     choices: (d) => openModal({ type: 'choices', all: !!d.all }),
@@ -1182,8 +1241,10 @@
     custSet: (d) => { S.modal.d[d.f] = d.v; render(); },
     custFeatAdd: () => { const f = S.modal.d.features = S.modal.d.features || []; const last = f[f.length - 1]; f.push({ level: last ? Number(last.level) || 1 : 1, name: '', recharge: 'long' }); render(); setTimeout(() => { const el = document.querySelectorAll('[data-cb$=".name"]'); if (el.length) el[el.length - 1].focus(); }, 30); },
     custFeatDel: (d) => { S.modal.d.features.splice(Number(d.i), 1); render(); },
-    libPick: () => window.CampaignUI.openPicker(),
-    libDel: (d) => window.CampaignUI.libraryDelete(S.modal, d.id),
+    libPick: () => window.Library.openPicker(),
+    libDel: (d) => askConfirm('Disable this entry?', 'It disappears from pickers. Players who already added it keep it, and you can enable it again from the library.', 'Disable', async () => {
+      try { await Cl().rpc('content_set_enabled', { p_items: [d.id], p_enabled: false }); S.modal = null; await window.Library.refresh(); flash('Disabled.'); render(); } catch (e) { flash(e.message); } }),
+    rlHandRules: (d) => { S.modal.rules = d.v; render(); },
     custRoll: (d) => { S.modal.d.roll = d.v; render(); },
     custSave: (btn) => {
       const m = S.modal; const d = Object.assign({}, m.d); d.name = String(d.name || '').trim().slice(0, 60);
@@ -1196,12 +1257,12 @@
         if (d.type === 'subclass' && !d.parent) return flash('Pick which class this subclass is for.');
         if (d.type === 'class' && AB.filter((a) => d['sv_' + a]).length !== 2) return flash('Tick exactly two saving throws.');
         delete d.minLevel;
-        return window.CampaignUI.librarySave(m, d, !!btn.more);
+        return window.Library.saveHandMade(m, d, !!btn.more);
       }
       if (d.type === 'weapon') {
         if (!/^\s*\d*d\d+\s*$|^\s*\d+\s*$/i.test(d.dmg || '')) return flash('Damage dice look like 1d8.');
         delete d.minLevel;
-        if (m.target === 'library') return window.CampaignUI.librarySave(m, d, !!btn.more);
+        if (m.target === 'library') return window.Library.saveHandMade(m, d, !!btn.more);
         ch().inventory.push(weaponItem(d)); S.modal = null; commit(); return flash(d.name + ' added and equipped. It\'s on your Actions tab.');
       }
       const c = ch();
@@ -1213,7 +1274,7 @@
         if (!diceOk(d.dice)) return flash('Dice look like 1d8 or 2d6+3.');
         d.uses = Math.max(0, Math.min(99, Number(d.uses) || 0));
       }
-      if (m.target === 'library') return window.CampaignUI.librarySave(m, d, !!btn.more);
+      if (m.target === 'library') return window.Library.saveHandMade(m, d, !!btn.more);
       c.custom = Array.isArray(c.custom) ? c.custom : [];
       const i = c.custom.findIndex((x) => x.id === d.id);
       if (i >= 0) c.custom[i] = d; else c.custom.push(d);
@@ -1243,12 +1304,14 @@
     luRoll: (d) => { S.modal.hp = 1 + Math.floor(Math.random() * Number(d.d)); S.modal.rolled = true; render(); },
     luConfirm: () => {
       const c = ch(); const m = S.modal; const before = sheet.hpMax; const cur = sheet.hpCurrent;
+      if (window.Library) window.Library.recordChoices(c, 'before level up');
       c.levels.push(m.cls); c.hpRolls[c.levels.length - 1] = m.hp;
       const after = E.compute(c).hpMax; if (c.hp.current != null) c.hp.current = cur + (after - before);
+      if (window.Library) window.Library.recordLevel(c, { cls: m.cls, hp: m.hp, hpGained: after - before });
       m.step = 'done'; S.modalKeepScroll = false; commit();
       if (window.FX) { const d = E.DB.idx.classes[m.cls]; window.FX.levelUp(c.levels.length, (c.name || 'Your hero') + ' · ' + (d ? d.name : '')); }
     },
-    levelDown: () => { const c = ch(); if (c.levels.length <= 1) return flash('Can\'t go below level 1.'); askConfirm('Remove level ' + c.levels.length + '?', 'Your choices are kept in case you level up again.', 'Remove level', () => { c.levels.pop(); c.hpRolls.length = c.levels.length; }); },
+    levelDown: () => { const c = ch(); if (c.levels.length <= 1) return flash('Can\'t go below level 1.'); askConfirm('Remove level ' + c.levels.length + '?', 'Your choices are kept in case you level up again.', 'Remove level', () => { const cls = c.levels.pop(); c.hpRolls.length = c.levels.length; if (window.Library) window.Library.addEvent(c, { kind: 'leveldown', cls, className: (E.DB.idx.classes[cls] || {}).name || cls, level: c.levels.length + 1 }); }); },
     addItem: () => openModal({ type: 'additem', cat: 'weapon' }),
     itemCat: (d) => { S.modal.cat = d.k; S.modal.q = ''; render(); },
     addRef: (d) => { const c = ch(); const it = E.DB.items[d.id]; c.inventory.push({ uid: uid(), ref: d.id, qty: 1, equipped: false }); save(); flash(`Added ${it.name}.`); },
@@ -1336,6 +1399,7 @@
     if (t.dataset.ibind && c && t.dataset.bool) render();
     if (t.dataset.std && c) { c.std = c.std || {}; const v = Number(t.value) || null; for (const a of AB) if (c.std[a] === v) delete c.std[a]; if (v) c.std[t.dataset.std] = v; else delete c.std[t.dataset.std]; AB.forEach((a) => (c.base[a] = c.std[a] || 8)); commit(); }
     if (t.dataset.base && c) { c.base[t.dataset.base] = Math.max(1, Math.min(30, Number(t.value) || 8)); commit(); }
+    if (t.dataset.file === 'rlImport' && window.Library) { window.Library.onFile('rlImport', t.files); t.value = ''; return; }
     if (t.dataset.file) {
       const f = t.files[0]; if (!f) return;
       f.text().then((txt) => {
@@ -1381,13 +1445,16 @@
     const CloudMod = Cl();
     if (CloudMod && await CloudMod.init()) {
       S.mode = 'cloud';
-      if (CloudMod.user) { S.view = 'home'; window.CampaignUI.onSignedIn(); }
+      if (CloudMod.user) { S.view = 'home'; if (window.Library) await window.Library.boot(); window.CampaignUI.onSignedIn(); }
       else if (localStorage.getItem('hs.guestMode')) { S.mode = 'guest'; S.guest = true; }
       else S.view = 'auth';
     }
+    if (S.mode !== 'cloud' || !CloudMod || !CloudMod.user) { if (window.Library && window.Library.migrateAll()) LS.set('hs.chars', S.chars); }
     render();
     if ('serviceWorker' in navigator && location.protocol === 'https:' && !/claude|claudeusercontent/.test(location.host)) navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-  window.Hearthsheet = { S, A, render, esc, flash, showToast, askConfirm, openModal, closeModal, ch, save, I, persist: () => save(), rich, plain, newDraft, addLibEntry, syncLibCopies, weaponItem, ORD, libToPack, setLibPack };
-  boot();
+  window.Hearthsheet = { S, A, render, esc, flash, showToast, askConfirm, openModal, closeModal, ch, save, I, persist: () => save(), rich, plain, newDraft, addLibEntry, syncLibCopies, weaponItem, ORD, libToPack, setLibPack,
+    shell, contentPacks, persistChar, commit, cloudOn };
+  // boot() runs once every script has loaded (library.js registers itself after this file)
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else setTimeout(boot, 0);
 })();

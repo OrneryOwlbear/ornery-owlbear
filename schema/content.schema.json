@@ -1,0 +1,1880 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ornery-owlbear.app/schema/content.schema.json",
+  "title": "Owlbear content file",
+  "description": "Rules content for The Ornery Owlbear's Rules Library. See CONTENT-FORMAT.md. Unknown fields are allowed: they are kept but flagged for manual tracking.",
+  "type": "object",
+  "required": [
+    "format",
+    "rules",
+    "source",
+    "content"
+  ],
+  "properties": {
+    "format": {
+      "const": "owlbear-content"
+    },
+    "formatVersion": {
+      "const": 1
+    },
+    "rules": {
+      "$ref": "#/$defs/rules"
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "srd",
+            "official",
+            "third-party",
+            "homebrew",
+            "hand-made"
+          ]
+        },
+        "publisher": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "attribution": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "content": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "classes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/class"
+          }
+        },
+        "subclasses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/subclass"
+          }
+        },
+        "classFeatures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/classFeature"
+          }
+        },
+        "species": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/species"
+          }
+        },
+        "backgrounds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/background"
+          }
+        },
+        "feats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/feat"
+          }
+        },
+        "spells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spell"
+          }
+        },
+        "weapons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/weapon"
+          }
+        },
+        "armor": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/armor"
+          }
+        },
+        "gear": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gear"
+          }
+        },
+        "magicItems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/magicItem"
+          }
+        },
+        "optionSets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/feature"
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "rules": {
+      "enum": [
+        "2014",
+        "2024"
+      ]
+    },
+    "ability": {
+      "enum": [
+        "str",
+        "dex",
+        "con",
+        "int",
+        "wis",
+        "cha"
+      ]
+    },
+    "uses": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "array",
+          "minItems": 20,
+          "maxItems": 20,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        {
+          "type": "string",
+          "pattern": "^(prof|level|half-level|str|dex|con|int|wis|cha|\\d+\\*level)$"
+        }
+      ]
+    },
+    "resource": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "uses"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "uses": {
+          "$ref": "#/$defs/uses"
+        },
+        "recharge": {
+          "enum": [
+            "short",
+            "long",
+            "dawn",
+            "turn",
+            "none"
+          ]
+        },
+        "from": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "shortFrom": {
+          "type": "integer"
+        },
+        "pool": {
+          "type": "boolean"
+        }
+      }
+    },
+    "effect": {
+      "type": "object",
+      "description": "Automatic math. See the Effects table in CONTENT-FORMAT.md; unknown keys are flagged for manual tracking.",
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expertise": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "saves": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "str",
+              "dex",
+              "con",
+              "int",
+              "wis",
+              "cha"
+            ]
+          }
+        },
+        "armor": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "weapons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "abilities": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "str",
+              "dex",
+              "con",
+              "int",
+              "wis",
+              "cha"
+            ]
+          },
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "cap": {
+          "type": "integer"
+        },
+        "setAbility": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "str",
+              "dex",
+              "con",
+              "int",
+              "wis",
+              "cha"
+            ]
+          },
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "speed": {
+          "type": "integer"
+        },
+        "noHeavy": {
+          "type": "boolean"
+        },
+        "speeds": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "const": "walk"
+              }
+            ]
+          }
+        },
+        "darkvision": {
+          "type": "integer"
+        },
+        "senses": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "resist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "immune": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "vulnerable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "conditionImmune": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ac": {
+          "type": "integer"
+        },
+        "acArmored": {
+          "type": "integer"
+        },
+        "saveAll": {
+          "type": "integer"
+        },
+        "saveBonus": {
+          "enum": [
+            "str",
+            "dex",
+            "con",
+            "int",
+            "wis",
+            "cha"
+          ]
+        },
+        "attack": {
+          "type": "object",
+          "properties": {
+            "melee": {
+              "type": "integer"
+            },
+            "ranged": {
+              "type": "integer"
+            },
+            "spell": {
+              "type": "integer"
+            },
+            "all": {
+              "type": "integer"
+            }
+          }
+        },
+        "damage": {
+          "type": "object",
+          "properties": {
+            "melee": {
+              "type": "integer"
+            },
+            "ranged": {
+              "type": "integer"
+            },
+            "all": {
+              "type": "integer"
+            }
+          }
+        },
+        "rangedAtk": {
+          "type": "integer"
+        },
+        "spellAttack": {
+          "type": "integer"
+        },
+        "spellDc": {
+          "type": "integer"
+        },
+        "initiative": {
+          "type": "integer"
+        },
+        "initProf": {
+          "type": "boolean"
+        },
+        "hpMax": {
+          "type": "integer"
+        },
+        "hpPerLevel": {
+          "type": "integer"
+        },
+        "passive": {
+          "type": "object",
+          "properties": {
+            "perception": {
+              "type": "integer"
+            },
+            "investigation": {
+              "type": "integer"
+            },
+            "insight": {
+              "type": "integer"
+            }
+          }
+        },
+        "critRange": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 20
+        },
+        "jack": {
+          "type": "boolean"
+        },
+        "skillBonus": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "str",
+              "dex",
+              "con",
+              "int",
+              "wis",
+              "cha"
+            ]
+          }
+        },
+        "cantrips": {
+          "type": "integer"
+        },
+        "cls": {
+          "type": "string"
+        },
+        "extraLists": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "spells": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              "minLevel": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "choice": {
+      "type": "object",
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "skill",
+            "expertise",
+            "ability",
+            "asi",
+            "asiOrFeat",
+            "feat",
+            "option",
+            "spell"
+          ]
+        },
+        "n": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "pattern": "^col:"
+            }
+          ]
+        },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "amount": {
+          "type": "integer"
+        },
+        "cap": {
+          "type": "integer"
+        },
+        "category": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/feature"
+          }
+        },
+        "optionSet": {
+          "type": "string"
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "list": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "option"
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "options"
+                ]
+              },
+              {
+                "required": [
+                  "optionSet"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "spell"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "level"
+            ]
+          }
+        }
+      ]
+    },
+    "prereq": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "integer"
+        },
+        "abilities": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "any": {
+          "type": "boolean"
+        },
+        "feat": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              }
+            }
+          ]
+        },
+        "spellcasting": {
+          "type": "boolean"
+        },
+        "proficiency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "species": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              }
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "feature": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "act": {
+          "enum": [
+            "action",
+            "bonus",
+            "reaction",
+            "other"
+          ]
+        },
+        "res": {
+          "type": "string"
+        },
+        "roll": {
+          "type": "string"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/effect"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "subclass": {
+          "type": "boolean"
+        },
+        "placeholder": {
+          "type": "boolean"
+        },
+        "minLevel": {
+          "type": "integer"
+        },
+        "prereq": {
+          "$ref": "#/$defs/prereq"
+        }
+      }
+    },
+    "class": {
+      "type": "object",
+      "required": [
+        "name",
+        "hitDie",
+        "saves",
+        "skills",
+        "features"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "hitDie": {
+          "enum": [
+            6,
+            8,
+            10,
+            12
+          ]
+        },
+        "primary": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "str",
+              "dex",
+              "con",
+              "int",
+              "wis",
+              "cha"
+            ]
+          }
+        },
+        "primaryAny": {
+          "type": "boolean"
+        },
+        "saves": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "str",
+              "dex",
+              "con",
+              "int",
+              "wis",
+              "cha"
+            ]
+          }
+        },
+        "armor": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "weapons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "skills": {
+          "type": "object",
+          "required": [
+            "n"
+          ],
+          "properties": {
+            "n": {
+              "type": "integer"
+            },
+            "from": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "multiclass": {
+          "type": "object"
+        },
+        "masteries": {
+          "type": "array",
+          "minItems": 20,
+          "maxItems": 20,
+          "items": {
+            "type": "integer"
+          }
+        },
+        "subclassLevel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "caster": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "ability",
+                "progression",
+                "list"
+              ],
+              "properties": {
+                "ability": {
+                  "enum": [
+                    "str",
+                    "dex",
+                    "con",
+                    "int",
+                    "wis",
+                    "cha"
+                  ]
+                },
+                "progression": {
+                  "enum": [
+                    "full",
+                    "half",
+                    "third",
+                    "pact"
+                  ]
+                },
+                "list": {
+                  "type": "string"
+                },
+                "cantrips": {
+                  "type": "array",
+                  "minItems": 20,
+                  "maxItems": 20
+                },
+                "prepared": {
+                  "type": "array",
+                  "minItems": 20,
+                  "maxItems": 20
+                },
+                "spellbook": {
+                  "type": "boolean"
+                },
+                "pactSlots": {
+                  "type": "array",
+                  "minItems": 20,
+                  "maxItems": 20
+                },
+                "pactLevel": {
+                  "type": "array",
+                  "minItems": 20,
+                  "maxItems": 20
+                }
+              }
+            }
+          ]
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/resource"
+          }
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "values"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "values": {
+                "type": "array",
+                "minItems": 20,
+                "maxItems": 20
+              }
+            }
+          }
+        },
+        "features": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/feature"
+              },
+              {
+                "required": [
+                  "level"
+                ]
+              }
+            ]
+          }
+        },
+        "subclasses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/subclass"
+          }
+        },
+        "blurb": {
+          "type": "string"
+        }
+      }
+    },
+    "subclass": {
+      "type": "object",
+      "required": [
+        "name",
+        "features"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "class": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "blurb": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/resource"
+          }
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/feature"
+              },
+              {
+                "required": [
+                  "level"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "classFeature": {
+      "type": "object",
+      "required": [
+        "class",
+        "level",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "act": {
+          "enum": [
+            "action",
+            "bonus",
+            "reaction",
+            "other"
+          ]
+        },
+        "res": {
+          "type": "string"
+        },
+        "roll": {
+          "type": "string"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/effect"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "subclass": {
+          "$ref": "#/$defs/id",
+          "description": "Add to this subclass of the class (otherwise to the class itself)"
+        },
+        "placeholder": {
+          "type": "boolean"
+        },
+        "minLevel": {
+          "type": "integer"
+        },
+        "prereq": {
+          "$ref": "#/$defs/prereq"
+        },
+        "class": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "species": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "size": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "integer"
+        },
+        "blurb": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/resource"
+          }
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/feature"
+          }
+        }
+      }
+    },
+    "background": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "abilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "str",
+              "dex",
+              "con",
+              "int",
+              "wis",
+              "cha"
+            ]
+          }
+        },
+        "feat": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tool": {
+          "type": "string"
+        },
+        "equipment": {
+          "type": "string"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/effect"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        }
+      }
+    },
+    "feat": {
+      "type": "object",
+      "required": [
+        "name",
+        "category"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "category": {
+          "type": "string"
+        },
+        "repeatable": {
+          "type": "boolean"
+        },
+        "prereq": {
+          "$ref": "#/$defs/prereq"
+        },
+        "act": {
+          "enum": [
+            "action",
+            "bonus",
+            "reaction",
+            "other"
+          ]
+        },
+        "res": {
+          "type": "string"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/effect"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/resource"
+          }
+        }
+      }
+    },
+    "spell": {
+      "type": "object",
+      "required": [
+        "name",
+        "level",
+        "classes"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "school": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string"
+        },
+        "range": {
+          "type": "string"
+        },
+        "comp": {
+          "type": "string"
+        },
+        "dur": {
+          "type": "string"
+        },
+        "conc": {
+          "type": "boolean"
+        },
+        "ritual": {
+          "type": "boolean"
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "atk": {
+          "enum": [
+            "melee",
+            "ranged"
+          ]
+        },
+        "save": {
+          "enum": [
+            "str",
+            "dex",
+            "con",
+            "int",
+            "wis",
+            "cha"
+          ]
+        },
+        "dmg": {
+          "type": "string"
+        },
+        "dmgType": {
+          "type": "string"
+        },
+        "heal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "higher": {
+          "type": "string"
+        }
+      }
+    },
+    "weapon": {
+      "type": "object",
+      "required": [
+        "name",
+        "cat",
+        "dmg"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "kind": {
+          "const": "weapon"
+        },
+        "cat": {
+          "enum": [
+            "simple-melee",
+            "simple-ranged",
+            "martial-melee",
+            "martial-ranged"
+          ]
+        },
+        "dmg": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "props": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "range": {
+          "type": "string"
+        },
+        "versatile": {
+          "type": "string"
+        },
+        "mastery": {
+          "type": "string"
+        }
+      }
+    },
+    "armor": {
+      "type": "object",
+      "required": [
+        "name",
+        "cat",
+        "ac"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "armor",
+            "shield"
+          ]
+        },
+        "cat": {
+          "enum": [
+            "light",
+            "medium",
+            "heavy",
+            "shield"
+          ]
+        },
+        "ac": {
+          "type": "integer"
+        },
+        "dexMax": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "str": {
+          "type": "integer"
+        },
+        "stealthDis": {
+          "type": "boolean"
+        }
+      }
+    },
+    "gear": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "cat": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "number"
+        },
+        "cost": {
+          "type": "string"
+        }
+      }
+    },
+    "magicItem": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "desc": {
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/rules"
+        },
+        "compatible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rules"
+          }
+        },
+        "manual": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "automation": {
+          "enum": [
+            "full"
+          ]
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "rarity": {
+          "enum": [
+            "common",
+            "uncommon",
+            "rare",
+            "very rare",
+            "legendary",
+            "artifact",
+            "varies"
+          ]
+        },
+        "attune": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "bonus": {
+          "type": "integer"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/effect"
+          }
+        },
+        "charges": {
+          "type": "object",
+          "required": [
+            "max"
+          ],
+          "properties": {
+            "max": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "recharge": {
+              "enum": [
+                "short",
+                "long",
+                "dawn",
+                "turn",
+                "none"
+              ]
+            },
+            "regain": {
+              "type": "string"
+            }
+          }
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/feature"
+          }
+        },
+        "spells": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          }
+        },
+        "cursed": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

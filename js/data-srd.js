@@ -118,7 +118,8 @@
     skills: { n: 2, from: ['history','insight','medicine','persuasion','religion'] },
     subclassLevel: 3, blurb: 'A priestly champion who wields divine magic.',
     caster: { ability: 'wis', progression: 'full', list: 'cleric', cantrips: step({1:3,4:4,10:5}), prepared: FULL_PREP },
-    resources: [ { id: 'channel', name: 'Channel Divinity', uses: step({2:2,6:3,18:4}), recharge: 'long', note: 'Regain one use on a Short Rest.' } ],
+    resources: [ { id: 'channel', name: 'Channel Divinity', uses: step({2:2,6:3,18:4}), recharge: 'long', note: 'Regain one use on a Short Rest.' },
+      { id: 'intervention', name: 'Divine Intervention', uses: step({10:1}), recharge: 'long' } ],
     features: [
       F(1,'Spellcasting','Cast Cleric spells using Wisdom, with a Holy Symbol as focus.'),
       F(1,'Divine Order','Choose a sacred role.', { choices: [{ id: 'order', type: 'option', n: 1, options: [

@@ -52,6 +52,12 @@ create table if not exists public.campaigns (
   created_at  timestamptz not null default now()
 );
 create index if not exists campaigns_dm_idx on public.campaigns(dm_id);
+-- Rulesets a campaign allows (Rules Library). Default: 2024 only; mixing inside one character is off.
+alter table public.campaigns add column if not exists rulesets text[] not null default '{2024}';
+alter table public.campaigns add column if not exists allow_mixed boolean not null default false;
+-- A character's ruleset: '2024', '2014', 'mixed', or null while it hasn't been set / is under review
+alter table public.characters add column if not exists ruleset text;
+alter table public.characters add column if not exists ruleset_review boolean not null default false;
 
 create table if not exists public.campaign_members (
   campaign_id  uuid not null references public.campaigns(id) on delete cascade,
@@ -440,6 +446,7 @@ begin
             public.hsi_int(p_stats->>'hpCurrent'), coalesce(public.hsi_int(p_stats->>'hpTemp'), 0))
     returning * into r;
   end if;
+  perform public.hsi_sync_character_content(r.id, p_data);
   return jsonb_build_object('id', r.id, 'updatedAt', r.updated_at, 'hp', r.hp_current, 'hpTemp', r.hp_temp, 'inspiration', r.inspiration);
 end $$;
 
@@ -496,11 +503,12 @@ begin
     'dm', jsonb_build_object('id', c.dm_id, 'name', public.hsi_name(c.dm_id)),
     'minPlayers', public.hs_campaign_min_players(), 'maxPlayers', public.hs_campaign_max_players(),
     'inspirationMax', public.hs_inspiration_max(),
+    'rulesets', to_jsonb(c.rulesets), 'allowMixed', c.allow_mixed,
     'members', coalesce((select jsonb_agg(jsonb_build_object(
         'userId', m.user_id, 'name', p.display_name, 'joinedAt', m.joined_at, 'isMe', m.user_id = u,
         'character', case
           when ch.id is null then null
-          when dm or m.user_id = u then jsonb_build_object('id', ch.id, 'name', ch.name, 'stats', ch.stats,
+          when dm or m.user_id = u then jsonb_build_object('id', ch.id, 'name', ch.name, 'stats', ch.stats, 'ruleset', ch.ruleset, 'rulesetReview', ch.ruleset_review,
               'hp', coalesce(ch.hp_current, public.hsi_int(ch.stats->>'hpMax')), 'hpTemp', ch.hp_temp, 'inspiration', ch.inspiration, 'updatedAt', ch.updated_at)
           else jsonb_build_object('id', ch.id, 'name', ch.name, 'stats', jsonb_build_object('summary', ch.stats->>'summary', 'level', ch.stats->'level')) end
       ) order by m.joined_at)
@@ -519,7 +527,7 @@ end $$;
 create or replace function public.my_campaigns() returns jsonb language sql stable security definer set search_path = public as $$
   select coalesce(jsonb_agg(jsonb_build_object(
       'id', c.id, 'name', c.name, 'description', c.description, 'isDm', c.dm_id = auth.uid(),
-      'dmName', public.hsi_name(c.dm_id),
+      'dmName', public.hsi_name(c.dm_id), 'rulesets', to_jsonb(c.rulesets), 'allowMixed', c.allow_mixed,
       'playerCount', (select count(*) from campaign_members m where m.campaign_id = c.id),
       'myCharacterId', (select character_id from campaign_members m where m.campaign_id = c.id and m.user_id = auth.uid()),
       'encounter', (select jsonb_build_object('id', e.id, 'started', e.started, 'round', e.round) from encounters e where e.campaign_id = c.id and e.active)
@@ -584,9 +592,19 @@ begin
 end $$;
 
 create or replace function public.choose_campaign_character(p_campaign uuid, p_character uuid) returns jsonb language plpgsql security definer set search_path = public as $$
-declare u uuid := public.hs_uid();
+declare u uuid := public.hs_uid(); ch characters; camp campaigns;
 begin
   if not public.hs_is_member(p_campaign) then raise exception 'You''re not in this campaign.'; end if;
+  if p_character is not null then
+    select * into ch from characters where id = p_character;
+    if not found or ch.owner_id <> u then raise exception 'That character belongs to someone else.'; end if;
+    select * into camp from campaigns where id = p_campaign;
+    if ch.ruleset = 'mixed' and not camp.allow_mixed then
+      raise exception '% mixes 2014 and 2024 rules, and this campaign doesn''t allow mixing.', ch.name;
+    elsif ch.ruleset in ('2014', '2024') and not (ch.ruleset = any (camp.rulesets)) then
+      raise exception '% uses % rules; this campaign allows %.', ch.name, ch.ruleset, array_to_string(camp.rulesets, ' and ');
+    end if;
+  end if;
   update campaign_members set character_id = p_character where campaign_id = p_campaign and user_id = u;
   if p_character is not null then
     perform public.hsi_event(p_campaign, 'character_chosen', null, p_character,
@@ -852,6 +870,743 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
+-- Table Library: the DM's own entries (subclass features, feats, spells,
+-- weapons) that players in the campaign can add to their characters.
+-- ---------------------------------------------------------------------
+create or replace function public.hs_library_max() returns int language sql immutable as $$ select 500 $$;
+
+create table if not exists public.campaign_library (
+  id          uuid primary key default gen_random_uuid(),
+  campaign_id uuid not null references public.campaigns(id) on delete cascade,
+  kind        text not null,
+  name        text not null,
+  grp         text not null default '',
+  data        jsonb not null default '{}'::jsonb,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists campaign_library_campaign_idx on public.campaign_library(campaign_id, grp, name);
+alter table public.campaign_library drop constraint if exists campaign_library_kind_check;
+alter table public.campaign_library add constraint campaign_library_kind_check check (kind in ('feature', 'spell', 'weapon', 'class', 'subclass', 'species'));
+alter table public.campaign_library enable row level security;
+drop policy if exists "library: same campaign" on public.campaign_library;
+create policy "library: same campaign" on public.campaign_library for select to authenticated using (public.hs_in_campaign(campaign_id));
+revoke all on public.campaign_library from public, anon, authenticated;
+grant select on public.campaign_library to authenticated;
+
+create or replace function public.library_list(p_campaign uuid) returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public.hs_uid();
+  if not public.hs_in_campaign(p_campaign) then raise exception 'You''re not in that campaign.'; end if;
+  return coalesce((select jsonb_agg(l.data || jsonb_build_object('id', l.id, 'type', l.kind, 'name', l.name, 'source', l.grp,
+                     'updatedAt', extract(epoch from l.updated_at)::bigint) order by l.grp, l.name)
+                   from campaign_library l where l.campaign_id = p_campaign), '[]'::jsonb);
+end $$;
+
+create or replace function public.library_save(p_campaign uuid, p_entries jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
+declare e jsonb; k text; nm text; g text; eid uuid; n int; lim int;
+begin
+  perform public.hs_uid();
+  if not public.hs_is_dm(p_campaign) then raise exception 'Only the DM can do that.'; end if;
+  if jsonb_typeof(p_entries) <> 'array' then raise exception 'Expected a list of entries.'; end if;
+  if jsonb_array_length(p_entries) > 200 then raise exception 'Save up to 200 entries at a time.'; end if;
+  for e in select value from jsonb_array_elements(p_entries) loop
+    if jsonb_typeof(e) <> 'object' then raise exception 'Each entry must be an object.'; end if;
+    k := e->>'type';
+    if k is null or k not in ('feature', 'spell', 'weapon', 'class', 'subclass', 'species') then raise exception 'Unknown entry type: %', coalesce(k, '(none)'); end if;
+    nm := public.hsi_clean(e->>'name', 60);
+    if nm = '' then raise exception 'Every entry needs a name.'; end if;
+    g := public.hsi_clean(coalesce(e->>'source', ''), 80);
+    lim := case when k in ('class', 'subclass', 'species') then 60000 else 20000 end;
+    if length(e::text) > lim then raise exception '"%" is too long. Keep descriptions to a short summary.', nm; end if;
+    eid := case when coalesce(e->>'id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (e->>'id')::uuid else gen_random_uuid() end;
+    insert into campaign_library (id, campaign_id, kind, name, grp, data)
+      values (eid, p_campaign, k, nm, g, e - 'id' - 'type' - 'name' - 'source' - 'updatedAt' - 'lib' - 'libAt')
+      on conflict (id) do update set kind = excluded.kind, name = excluded.name, grp = excluded.grp, data = excluded.data, updated_at = now()
+      where campaign_library.campaign_id = p_campaign;
+  end loop;
+  select count(*) into n from campaign_library where campaign_id = p_campaign;
+  if n > public.hs_library_max() then raise exception 'A campaign library holds up to % entries.', public.hs_library_max(); end if;
+  return public.library_list(p_campaign);
+end $$;
+
+create or replace function public.library_delete(p_campaign uuid, p_ids uuid[]) returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public.hs_uid();
+  if not public.hs_is_dm(p_campaign) then raise exception 'Only the DM can do that.'; end if;
+  delete from campaign_library where campaign_id = p_campaign and id = any (coalesce(p_ids, '{}'));
+  return public.library_list(p_campaign);
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Nat 1 Rally: the DM starts a tapping mini-game on every player's phone.
+-- The players' average taps sets the new roll: 100+ = 20, 90-99 = 19, 80-89 = 18 … 0-9 = 10.
+-- The DM doesn't play. If no player joins, the 1 stays a 1.
+-- ---------------------------------------------------------------------
+create table if not exists public.campaign_rallies (
+  id           uuid primary key default gen_random_uuid(),
+  campaign_id  uuid not null references public.campaigns(id) on delete cascade,
+  started_at   timestamptz not null default now(),
+  character_id uuid,
+  target_name  text not null default '',
+  goal         int not null default 100,
+  duration     int not null default 10,
+  status       text not null default 'live' check (status in ('live', 'won', 'lost')),
+  taps         jsonb not null default '{}'::jsonb
+);
+alter table public.campaign_rallies add column if not exists result int;
+create index if not exists campaign_rallies_campaign_idx on public.campaign_rallies(campaign_id, started_at desc);
+alter table public.campaign_rallies enable row level security;
+drop policy if exists "rallies: same campaign" on public.campaign_rallies;
+create policy "rallies: same campaign" on public.campaign_rallies for select to authenticated using (public.hs_in_campaign(campaign_id));
+revoke all on public.campaign_rallies from public, anon, authenticated;
+grant select on public.campaign_rallies to authenticated;
+
+create or replace function public.hsi_rally_json(r public.campaign_rallies) returns jsonb language sql stable as $$
+  select jsonb_build_object('id', r.id, 'campaignId', r.campaign_id, 'characterId', r.character_id, 'targetName', r.target_name,
+    'goal', r.goal, 'duration', r.duration, 'status', r.status, 'taps', r.taps, 'result', r.result,
+    'average', (select floor(avg((e.value ->> 'taps')::int))::int from jsonb_each(r.taps) e),
+    'age', extract(epoch from (now() - r.started_at))) $$;
+
+create or replace function public.rally_start(p_campaign uuid, p_character uuid default null) returns jsonb language plpgsql security definer set search_path = public as $$
+declare r campaign_rallies; cname text := ''; m record; camp text;
+begin
+  perform public.hs_uid();
+  if not public.hs_is_dm(p_campaign) then raise exception 'Only the DM can do that.'; end if;
+  if exists (select 1 from campaign_rallies where campaign_id = p_campaign and status = 'live' and started_at > now() - interval '30 seconds') then
+    raise exception 'A rally is already running.';
+  end if;
+  if p_character is not null then
+    select c.name into cname from characters c join campaign_members cm on cm.character_id = c.id and cm.campaign_id = p_campaign where c.id = p_character;
+    if cname is null then raise exception 'That character isn''t in this campaign.'; end if;
+  end if;
+  select name into camp from campaigns where id = p_campaign;
+  insert into campaign_rallies (campaign_id, character_id, target_name) values (p_campaign, p_character, coalesce(cname, '')) returning * into r;
+  for m in select user_id from campaign_members where campaign_id = p_campaign loop
+    perform public.hsi_event(p_campaign, 'rally', m.user_id, p_character, jsonb_build_object('rallyId', r.id, 'campaignId', p_campaign,
+      'campaignName', camp, 'characterName', r.target_name, 'goal', r.goal, 'duration', r.duration, 'by', public.hsi_name(auth.uid()),
+      'sentAt', extract(epoch from now())));
+  end loop;
+  return public.hsi_rally_json(r);
+end $$;
+
+create or replace function public.rally_state(p_rally uuid) returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare r campaign_rallies;
+begin
+  perform public.hs_uid();
+  select * into r from campaign_rallies where id = p_rally;
+  if r.id is null or not public.hs_in_campaign(r.campaign_id) then raise exception 'Rally not found.'; end if;
+  return public.hsi_rally_json(r);
+end $$;
+
+create or replace function public.rally_tap(p_rally uuid, p_taps int, p_final boolean default false) returns jsonb language plpgsql security definer set search_path = public as $$
+declare r campaign_rallies; me uuid := public.hs_uid(); nm text; prev int;
+begin
+  select * into r from campaign_rallies where id = p_rally for update;
+  if r.id is null or not exists (select 1 from campaign_members where campaign_id = r.campaign_id and user_id = me) then raise exception 'Rally not found.'; end if;
+  -- 3s countdown + the tapping window + a little slack for slow connections
+  if r.status = 'live' and now() <= r.started_at + make_interval(secs => r.duration + 11) then
+    select coalesce(c.name, public.hsi_name(me)) into nm from campaign_members cm left join characters c on c.id = cm.character_id
+      where cm.campaign_id = r.campaign_id and cm.user_id = me;
+    prev := coalesce((r.taps -> me::text ->> 'taps')::int, 0);
+    update campaign_rallies set taps = taps || jsonb_build_object(me::text, jsonb_build_object('name', coalesce(nm, 'Player'),
+        'taps', greatest(prev, least(400, greatest(0, coalesce(p_taps, 0)))), 'final', coalesce(p_final, false) or coalesce((r.taps -> me::text ->> 'final')::boolean, false)))
+      where id = p_rally returning * into r;
+  end if;
+  return public.hsi_rally_json(r);
+end $$;
+
+create or replace function public.rally_finish(p_rally uuid) returns jsonb language plpgsql security definer set search_path = public as $$
+declare r campaign_rallies; players int; done int; av numeric; res int;
+begin
+  perform public.hs_uid();
+  select * into r from campaign_rallies where id = p_rally for update;
+  if r.id is null or not public.hs_in_campaign(r.campaign_id) then raise exception 'Rally not found.'; end if;
+  if r.status <> 'live' then return public.hsi_rally_json(r); end if;
+  select count(*) into players from jsonb_object_keys(r.taps);
+  select count(*) into done from jsonb_each(r.taps) e where (e.value ->> 'final')::boolean;
+  -- settle once every player who joined has finished, or once the window has fully closed
+  if (players > 0 and done = players and now() >= r.started_at + make_interval(secs => r.duration + 2))
+     or now() > r.started_at + make_interval(secs => r.duration + 11) then
+    select avg((e.value ->> 'taps')::int) into av from jsonb_each(r.taps) e;
+    res := case when players = 0 then 1 else least(20, 10 + floor(av / 10)::int) end;
+    update campaign_rallies set result = res, status = case when res = 20 then 'won' else 'lost' end where id = p_rally returning * into r;
+  end if;
+  return public.hsi_rally_json(r);
+end $$;
+
+-- =====================================================================
+-- RULES LIBRARY
+-- One versioned library for official (SRD), third-party, homebrew and hand-made content.
+--   content_sources        where content comes from (publisher, license, attribution)
+--   content_items          one entry (kind + ruleset + id), its current version, enabled
+--   content_versions       every version ever made; never edited, never deleted while used
+--   content_imports        import history; content_import_items = what each import changed
+--   character_content      which entry + version each character uses (relational)
+--   character_progression  append-only history of each character's level-ups and choices
+-- Scope: 'site' (managed by the Admin) or 'campaign' (managed by that campaign's DM).
+-- =====================================================================
+create or replace function public.hs_content_kinds() returns text[] language sql immutable as $$
+  select array['class','subclass','classFeature','species','background','feat','spell','weapon','armor','gear','magicItem','option','extra'] $$;
+-- Campaign DMs may hand-make content now; switch this to true to let them import files into their campaigns.
+create or replace function public.hs_dm_imports_enabled() returns boolean language sql immutable as $$ select false $$;
+
+create table if not exists public.content_sources (
+  id          uuid primary key default gen_random_uuid(),
+  scope       text not null default 'site' check (scope in ('site', 'campaign')),
+  campaign_id uuid references public.campaigns(id) on delete cascade,
+  scope_key   text generated always as (scope || ':' || coalesce(campaign_id::text, '')) stored,
+  key         text not null check (key ~ '^[a-z0-9][a-z0-9._-]*$'),
+  name        text not null,
+  kind        text not null check (kind in ('srd', 'official', 'third-party', 'homebrew', 'hand-made')),
+  publisher   text not null default '',
+  license     text not null default '',
+  attribution text not null default '',
+  url         text not null default '',
+  version     text not null default '',
+  rules       text not null default '2024' check (rules in ('2014', '2024', 'mixed')),
+  created_by  uuid,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  unique (scope_key, key),
+  check ((scope = 'site') = (campaign_id is null))
+);
+
+create table if not exists public.content_items (
+  id              uuid primary key default gen_random_uuid(),
+  scope           text not null default 'site' check (scope in ('site', 'campaign')),
+  campaign_id     uuid references public.campaigns(id) on delete cascade,
+  scope_key       text generated always as (scope || ':' || coalesce(campaign_id::text, '')) stored,
+  kind            text not null,
+  key             text not null check (key ~ '^[a-z0-9][a-z0-9._-]*$'),
+  parent_key      text not null default '',
+  rules           text not null default '2024' check (rules in ('2014', '2024')),
+  rules_assumed   boolean not null default false,
+  compatible      text[] not null default '{}',
+  source_id       uuid references public.content_sources(id) on delete restrict,
+  name            text not null,
+  enabled         boolean not null default true,
+  disabled_reason text,
+  current_version int not null default 1,
+  created_by      uuid,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  check ((scope = 'site') = (campaign_id is null)),
+  check (kind = any (public.hs_content_kinds()))
+);
+create unique index if not exists content_items_identity on public.content_items(scope_key, kind, rules, parent_key, key);
+create index if not exists content_items_campaign_idx on public.content_items(campaign_id);
+
+create table if not exists public.content_versions (
+  item_id    uuid not null references public.content_items(id) on delete cascade,
+  version    int not null check (version >= 1),
+  data       jsonb not null,
+  hash       text not null,
+  deps       jsonb not null default '[]'::jsonb,
+  automation jsonb not null default '{}'::jsonb,
+  import_id  uuid,
+  note       text not null default '',
+  created_by uuid,
+  created_at timestamptz not null default now(),
+  primary key (item_id, version)
+);
+create index if not exists content_versions_deps_idx on public.content_versions using gin (deps);
+
+create table if not exists public.content_imports (
+  id             uuid primary key default gen_random_uuid(),
+  scope          text not null default 'site' check (scope in ('site', 'campaign')),
+  campaign_id    uuid references public.campaigns(id) on delete cascade,
+  scope_key      text generated always as (scope || ':' || coalesce(campaign_id::text, '')) stored,
+  filename       text not null default '',
+  source_id      uuid references public.content_sources(id) on delete set null,
+  status         text not null default 'committed' check (status in ('committed', 'rolled_back')),
+  summary        jsonb not null default '{}'::jsonb,
+  created_by     uuid,
+  created_at     timestamptz not null default now(),
+  rolled_back_by uuid,
+  rolled_back_at timestamptz
+);
+create table if not exists public.content_import_items (
+  import_id    uuid not null references public.content_imports(id) on delete cascade,
+  item_id      uuid not null references public.content_items(id) on delete cascade,
+  action       text not null check (action in ('created', 'updated', 'reenabled')),
+  from_version int,
+  to_version   int not null,
+  was_enabled  boolean,
+  primary key (import_id, item_id)
+);
+create index if not exists content_import_items_item_idx on public.content_import_items(item_id);
+
+create table if not exists public.character_content (
+  character_id uuid not null references public.characters(id) on delete cascade,
+  item_id      uuid not null,
+  version      int not null,
+  role         text not null default '',
+  updated_at   timestamptz not null default now(),
+  primary key (character_id, item_id),
+  foreign key (item_id, version) references public.content_versions(item_id, version) on delete restrict
+);
+create index if not exists character_content_item_idx on public.character_content(item_id, version);
+
+create table if not exists public.character_progression (
+  character_id uuid not null references public.characters(id) on delete cascade,
+  seq          int not null,
+  at           timestamptz not null default now(),
+  kind         text not null,
+  level        int,
+  event        jsonb not null,
+  primary key (character_id, seq)
+);
+
+create table if not exists public.content_revisions (
+  scope_key  text primary key,
+  rev        bigint not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['content_sources', 'content_items', 'content_versions', 'content_imports', 'content_import_items', 'character_content', 'character_progression', 'content_revisions'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on public.%I from public, anon, authenticated', t);
+    execute format('grant select on public.%I to authenticated', t);
+  end loop;
+end $$;
+
+create or replace function public.hs_content_visible(p_scope text, p_campaign uuid) returns boolean language sql stable security definer set search_path = public as $$
+  select p_scope = 'site' or public.hs_is_admin() or (p_campaign is not null and public.hs_in_campaign(p_campaign)) $$;
+-- Who may do what: 'import' (files), 'edit' (hand-made entries), 'manage' (enable/disable, set version, roll back, see history & usage)
+create or replace function public.hs_content_can(p_action text, p_scope text, p_campaign uuid) returns boolean language sql stable security definer set search_path = public as $$
+  select case
+    when public.hs_is_admin() then true
+    when p_scope = 'campaign' and p_campaign is not null and public.hs_is_dm(p_campaign)
+      then p_action in ('edit', 'manage') or (p_action = 'import' and public.hs_dm_imports_enabled())
+    else false end $$;
+
+drop policy if exists "sources: visible" on public.content_sources;
+create policy "sources: visible" on public.content_sources for select to authenticated using (public.hs_content_visible(scope, campaign_id));
+drop policy if exists "items: visible" on public.content_items;
+create policy "items: visible" on public.content_items for select to authenticated using (public.hs_content_visible(scope, campaign_id));
+drop policy if exists "versions: visible" on public.content_versions;
+create policy "versions: visible" on public.content_versions for select to authenticated
+  using (exists (select 1 from content_items i where i.id = item_id and public.hs_content_visible(i.scope, i.campaign_id)));
+drop policy if exists "imports: managers" on public.content_imports;
+create policy "imports: managers" on public.content_imports for select to authenticated using (public.hs_content_can('manage', scope, campaign_id));
+drop policy if exists "import items: managers" on public.content_import_items;
+create policy "import items: managers" on public.content_import_items for select to authenticated
+  using (exists (select 1 from content_imports x where x.id = import_id and public.hs_content_can('manage', x.scope, x.campaign_id)));
+drop policy if exists "character content: who can see the character" on public.character_content;
+create policy "character content: who can see the character" on public.character_content for select to authenticated
+  using (exists (select 1 from characters c where c.id = character_id));
+drop policy if exists "progression: who can see the character" on public.character_progression;
+create policy "progression: who can see the character" on public.character_progression for select to authenticated
+  using (exists (select 1 from characters c where c.id = character_id));
+drop policy if exists "revisions: everyone" on public.content_revisions;
+create policy "revisions: everyone" on public.content_revisions for select to authenticated using (true);
+
+create or replace function public.hsi_content_bump(p_scope_key text) returns void language sql as $$
+  insert into content_revisions (scope_key, rev) values (p_scope_key, 1)
+  on conflict (scope_key) do update set rev = content_revisions.rev + 1, updated_at = now() $$;
+
+create or replace function public.hsi_content_scope_key(p_scope text, p_campaign uuid) returns text language sql immutable as $$
+  select p_scope || ':' || coalesce(p_campaign::text, '') $$;
+
+create or replace function public.hsi_check_scope(p_action text, p_scope text, p_campaign uuid) returns void language plpgsql stable as $$
+begin
+  if p_scope not in ('site', 'campaign') or ((p_scope = 'campaign') <> (p_campaign is not null)) then raise exception 'Unknown library scope.'; end if;
+  if not public.hs_content_can(p_action, p_scope, p_campaign) then
+    raise exception '%', case when p_scope = 'site' then 'Only the site Admin can change the shared library.'
+      when p_action = 'import' then 'File imports into a campaign library aren''t switched on yet.'
+      else 'Only this campaign''s DM can change its library.' end;
+  end if;
+end $$;
+
+create or replace function public.hsi_item_json(i content_items) returns jsonb language sql stable as $$
+  select jsonb_build_object('id', i.id, 'kind', i.kind, 'key', i.key, 'parent', i.parent_key, 'rules', i.rules, 'rulesAssumed', i.rules_assumed,
+    'compatible', to_jsonb(i.compatible), 'scope', i.scope, 'campaignId', i.campaign_id, 'sourceId', i.source_id, 'name', i.name,
+    'enabled', i.enabled, 'disabledReason', i.disabled_reason, 'current', i.current_version,
+    'hash', (select v.hash from content_versions v where v.item_id = i.id and v.version = i.current_version),
+    'automation', (select v.automation from content_versions v where v.item_id = i.id and v.version = i.current_version),
+    'updatedAt', extract(epoch from i.updated_at)::bigint) $$;
+
+create or replace function public.hsi_source_json(s content_sources) returns jsonb language sql stable as $$
+  select jsonb_build_object('id', s.id, 'key', s.key, 'name', s.name, 'kind', s.kind, 'publisher', s.publisher, 'license', s.license,
+    'attribution', s.attribution, 'url', s.url, 'version', s.version, 'rules', s.rules, 'scope', s.scope, 'campaignId', s.campaign_id) $$;
+
+-- Everything this user can see: site content plus their campaigns' content. Phones cache by revision.
+create or replace function public.content_manifest() returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public.hs_uid();
+  return jsonb_build_object(
+    'revs', coalesce((select jsonb_object_agg(r.scope_key, r.rev) from content_revisions r), '{}'::jsonb),
+    'sources', coalesce((select jsonb_agg(public.hsi_source_json(s)) from content_sources s
+      where s.scope = 'site' or public.hs_in_campaign(s.campaign_id)), '[]'::jsonb),
+    'items', coalesce((select jsonb_agg(public.hsi_item_json(i) order by i.kind, i.key) from content_items i
+      where i.scope = 'site' or public.hs_in_campaign(i.campaign_id)), '[]'::jsonb));
+end $$;
+
+-- Fetch specific versions: p_refs = [[itemId, version], …]. Versions never change, so phones cache them forever.
+create or replace function public.content_fetch(p_refs jsonb) returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public.hs_uid();
+  if jsonb_typeof(p_refs) <> 'array' or jsonb_array_length(p_refs) > 1500 then raise exception 'Ask for up to 1500 versions at a time.'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('item', v.item_id, 'version', v.version, 'data', v.data, 'deps', v.deps, 'automation', v.automation))
+    from jsonb_array_elements(p_refs) r
+    join content_versions v on v.item_id = (r->>0)::uuid and v.version = (r->>1)::int
+    join content_items i on i.id = v.item_id
+    where public.hs_content_visible(i.scope, i.campaign_id)), '[]'::jsonb);
+end $$;
+
+create or replace function public.hsi_find_item(p_scope_key text, p_kind text, p_rules text, p_parent text, p_key text) returns content_items language sql stable as $$
+  select * from content_items where scope_key = p_scope_key and kind = p_kind and rules = p_rules and parent_key = coalesce(p_parent, '') and key = p_key $$;
+
+-- Is a dependency available? (in the payload, in this scope, or in the site library; any compatible ruleset)
+create or replace function public.hsi_dep_ok(p_dep jsonb, p_scope_key text, p_entries jsonb) returns boolean language sql stable as $$
+  select exists (select 1 from jsonb_array_elements(p_entries) e
+                 where e->>'kind' = p_dep->>'kind' and (p_dep->>'key' = '*' or e->>'key' = p_dep->>'key')
+                   and coalesce(e->>'parent', '') = coalesce(p_dep->>'parent', coalesce(e->>'parent', ''))
+                   and (p_dep->>'rules' is null or e->>'rules' = p_dep->>'rules' or coalesce(e->'compatible', '[]'::jsonb) ? (p_dep->>'rules')))
+      or exists (select 1 from content_items i
+                 where i.scope_key in (p_scope_key, 'site:') and i.enabled and i.kind = p_dep->>'kind' and (p_dep->>'key' = '*' or i.key = p_dep->>'key')
+                   and (p_dep->>'parent' is null or i.parent_key = p_dep->>'parent')
+                   and (p_dep->>'rules' is null or i.rules = p_dep->>'rules' or (p_dep->>'rules') = any (i.compatible))) $$;
+
+-- Preview an import without changing anything. p_entries = [{kind,key,parent,rules,compatible,name,data,deps,automation}]
+create or replace function public.content_import_preview(p_scope text, p_campaign uuid, p_entries jsonb) returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare sk text := public.hsi_content_scope_key(p_scope, p_campaign); e jsonb; it content_items; h text; res jsonb := '[]'::jsonb; st text;
+        missing jsonb; dups jsonb; used int; cur jsonb;
+begin
+  perform public.hs_uid(); perform public.hsi_check_scope('import', p_scope, p_campaign);
+  if jsonb_typeof(p_entries) <> 'array' then raise exception 'Expected a list of entries.'; end if;
+  if jsonb_array_length(p_entries) > 3000 then raise exception 'Import up to 3000 entries at a time.'; end if;
+  for e in select value from jsonb_array_elements(p_entries) loop
+    h := md5((e->'data')::text);
+    it := public.hsi_find_item(sk, e->>'kind', e->>'rules', e->>'parent', e->>'key');
+    used := 0; cur := null;
+    if it.id is null then st := 'new';
+    else
+      select count(*) into used from character_content cc where cc.item_id = it.id;
+      select jsonb_build_object('version', v.version, 'hash', v.hash) into cur from content_versions v where v.item_id = it.id and v.version = it.current_version;
+      st := case when cur->>'hash' = h and it.enabled then 'unchanged'
+                 when cur->>'hash' = h and not it.enabled then case when it.disabled_reason = 'rollback' then 'reenable' else 'unchanged-disabled' end
+                 else 'update' end;
+    end if;
+    select coalesce(jsonb_agg(d), '[]'::jsonb) into missing from jsonb_array_elements(coalesce(e->'deps', '[]'::jsonb)) d where not public.hsi_dep_ok(d, sk, p_entries);
+    select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'key', i.key, 'name', i.name)), '[]'::jsonb) into dups from content_items i
+      where i.scope_key = sk and i.kind = e->>'kind' and i.rules = e->>'rules' and i.parent_key = coalesce(e->>'parent', '')
+        and lower(i.name) = lower(e->>'name') and i.key <> e->>'key';
+    res := res || jsonb_build_array(jsonb_build_object('kind', e->>'kind', 'key', e->>'key', 'parent', coalesce(e->>'parent', ''), 'rules', e->>'rules',
+      'name', e->>'name', 'status', st, 'hash', h, 'itemId', it.id, 'current', cur, 'enabled', it.enabled, 'usedBy', used,
+      'missing', missing, 'possibleDuplicates', dups));
+  end loop;
+  return jsonb_build_object('scope', p_scope, 'campaignId', p_campaign, 'entries', res);
+end $$;
+
+create or replace function public.hsi_upsert_source(p_scope text, p_campaign uuid, p_source jsonb) returns uuid language plpgsql as $$
+declare sid uuid; k text := lower(coalesce(nullif(p_source->>'key', ''), 'unnamed'));
+begin
+  if coalesce(p_source->>'kind', '') not in ('srd', 'official', 'third-party', 'homebrew', 'hand-made') then raise exception 'Source kind must be srd, official, third-party, homebrew or hand-made.'; end if;
+  insert into content_sources (scope, campaign_id, key, name, kind, publisher, license, attribution, url, version, rules, created_by)
+  values (p_scope, p_campaign, k, coalesce(nullif(p_source->>'name', ''), k), p_source->>'kind', coalesce(p_source->>'publisher', ''), coalesce(p_source->>'license', ''),
+          coalesce(p_source->>'attribution', ''), coalesce(p_source->>'url', ''), coalesce(p_source->>'version', ''), coalesce(nullif(p_source->>'rules', ''), '2024'), auth.uid())
+  on conflict (scope_key, key) do update set name = excluded.name, kind = excluded.kind, publisher = excluded.publisher, license = excluded.license,
+    attribution = excluded.attribution, url = excluded.url, version = excluded.version, rules = excluded.rules, updated_at = now()
+  returning id into sid;
+  return sid;
+end $$;
+
+-- Write one entry as a new version if it changed. Returns the action taken.
+create or replace function public.hsi_put_entry(p_scope text, p_campaign uuid, p_source uuid, p_import uuid, e jsonb, p_note text default '') returns jsonb language plpgsql as $$
+declare sk text := public.hsi_content_scope_key(p_scope, p_campaign); it content_items; h text := md5((e->'data')::text); v int; curhash text; act text;
+        k text := e->>'kind'; rl text := coalesce(e->>'rules', '2024'); comp text[];
+begin
+  if k is null or not (k = any (public.hs_content_kinds())) then raise exception 'Unknown content type: %', coalesce(k, '(none)'); end if;
+  if coalesce(e->>'key', '') !~ '^[a-z0-9][a-z0-9._-]*$' then raise exception 'Bad id "%" for % "%". Use lowercase letters, numbers and dashes.', e->>'key', k, e->>'name'; end if;
+  if coalesce(trim(e->>'name'), '') = '' then raise exception 'Every entry needs a name (% "%").', k, e->>'key'; end if;
+  if rl not in ('2014', '2024') then raise exception 'Ruleset must be 2014 or 2024 (% "%").', k, e->>'key'; end if;
+  if jsonb_typeof(e->'data') <> 'object' then raise exception 'Entry % "%" has no data.', k, e->>'key'; end if;
+  if pg_column_size(e->'data') > 200000 then raise exception '% "%" is too large.', k, e->>'name'; end if;
+  select coalesce(array_agg(x), '{}') into comp from jsonb_array_elements_text(coalesce(e->'compatible', '[]'::jsonb)) x where x in ('2014', '2024') and x <> rl;
+  it := public.hsi_find_item(sk, k, rl, e->>'parent', e->>'key');
+  if it.id is null then
+    insert into content_items (id, scope, campaign_id, kind, key, parent_key, rules, rules_assumed, compatible, source_id, name, current_version, created_by)
+    values (coalesce((e->>'itemId')::uuid, gen_random_uuid()), p_scope, p_campaign, k, e->>'key', coalesce(e->>'parent', ''), rl, coalesce((e->>'rulesAssumed')::boolean, false), comp, p_source,
+            left(trim(e->>'name'), 120), 1, auth.uid())
+    returning * into it;
+    insert into content_versions (item_id, version, data, hash, deps, automation, import_id, note, created_by)
+    values (it.id, 1, e->'data', h, coalesce(e->'deps', '[]'::jsonb), coalesce(e->'automation', '{}'::jsonb), p_import, p_note, auth.uid());
+    act := 'created'; v := 1;
+    if p_import is not null then insert into content_import_items values (p_import, it.id, 'created', null, 1, null); end if;
+  else
+    select hash into curhash from content_versions where item_id = it.id and version = it.current_version;
+    if curhash = h then
+      if not it.enabled and it.disabled_reason = 'rollback' then
+        update content_items set enabled = true, disabled_reason = null, updated_at = now() where id = it.id;
+        if p_import is not null then insert into content_import_items values (p_import, it.id, 'reenabled', it.current_version, it.current_version, false); end if;
+        return jsonb_build_object('action', 'reenabled', 'itemId', it.id, 'version', it.current_version);
+      end if;
+      return jsonb_build_object('action', 'unchanged', 'itemId', it.id, 'version', it.current_version);
+    end if;
+    -- the same data as an older version: point back at it instead of duplicating
+    select version into v from content_versions where item_id = it.id and hash = h order by version desc limit 1;
+    if v is null then
+      select coalesce(max(version), 0) + 1 into v from content_versions where item_id = it.id;
+      insert into content_versions (item_id, version, data, hash, deps, automation, import_id, note, created_by)
+      values (it.id, v, e->'data', h, coalesce(e->'deps', '[]'::jsonb), coalesce(e->'automation', '{}'::jsonb), p_import, p_note, auth.uid());
+    end if;
+    if p_import is not null then insert into content_import_items values (p_import, it.id, 'updated', it.current_version, v, it.enabled); end if;
+    update content_items set current_version = v, name = left(trim(e->>'name'), 120), compatible = comp, source_id = coalesce(p_source, source_id),
+      rules_assumed = coalesce((e->>'rulesAssumed')::boolean, false),
+      enabled = case when disabled_reason = 'rollback' then true else enabled end,
+      disabled_reason = case when disabled_reason = 'rollback' then null else disabled_reason end, updated_at = now()
+    where id = it.id;
+    act := 'updated';
+  end if;
+  return jsonb_build_object('action', act, 'itemId', it.id, 'version', v);
+end $$;
+
+-- Commit an import. All or nothing. p_source = {key,name,kind,publisher,license,attribution,url,version,rules}
+create or replace function public.content_import_commit(p_scope text, p_campaign uuid, p_source jsonb, p_filename text, p_entries jsonb) returns jsonb language plpgsql security definer set search_path = public as $$
+declare imp uuid; sid uuid; e jsonb; r jsonb; created int := 0; updated int := 0; same int := 0; reen int := 0; seen text[] := '{}'; ident text;
+begin
+  perform public.hs_uid(); perform public.hsi_check_scope('import', p_scope, p_campaign);
+  if jsonb_typeof(p_entries) <> 'array' or jsonb_array_length(p_entries) = 0 then raise exception 'Nothing to import.'; end if;
+  if jsonb_array_length(p_entries) > 3000 then raise exception 'Import up to 3000 entries at a time.'; end if;
+  sid := public.hsi_upsert_source(p_scope, p_campaign, p_source);
+  insert into content_imports (scope, campaign_id, filename, source_id, created_by) values (p_scope, p_campaign, left(coalesce(p_filename, ''), 200), sid, auth.uid()) returning id into imp;
+  for e in select value from jsonb_array_elements(p_entries) loop
+    ident := concat_ws('|', e->>'kind', coalesce(e->>'rules', '2024'), e->>'parent', e->>'key');
+    if ident = any (seen) then raise exception 'The file lists % "%" twice.', e->>'kind', e->>'key'; end if;
+    seen := seen || ident;
+    r := public.hsi_put_entry(p_scope, p_campaign, sid, imp, e - 'itemId');
+    case r->>'action' when 'created' then created := created + 1; when 'updated' then updated := updated + 1; when 'reenabled' then reen := reen + 1; else same := same + 1; end case;
+  end loop;
+  update content_imports set summary = jsonb_build_object('created', created, 'updated', updated, 'unchanged', same, 'reenabled', reen, 'total', jsonb_array_length(p_entries)) where id = imp;
+  if created + updated + reen = 0 then
+    delete from content_imports where id = imp;   -- nothing changed: don't clutter the history
+    return jsonb_build_object('importId', null, 'created', 0, 'updated', 0, 'unchanged', same, 'reenabled', 0);
+  end if;
+  perform public.hsi_content_bump(public.hsi_content_scope_key(p_scope, p_campaign));
+  return jsonb_build_object('importId', imp, 'created', created, 'updated', updated, 'unchanged', same, 'reenabled', reen);
+end $$;
+
+-- Undo an import: entries it created are disabled, entries it updated go back to their previous version. Nothing is deleted.
+create or replace function public.content_import_rollback(p_import uuid) returns jsonb language plpgsql security definer set search_path = public as $$
+declare x content_imports; r record; later text; n int := 0;
+begin
+  perform public.hs_uid();
+  select * into x from content_imports where id = p_import for update;
+  if x.id is null then raise exception 'Import not found.'; end if;
+  perform public.hsi_check_scope('import', x.scope, x.campaign_id);
+  if x.status <> 'committed' then raise exception 'That import was already rolled back.'; end if;
+  select string_agg(distinct coalesce(nullif(y.filename, ''), 'an import') || ' (' || to_char(y.created_at, 'Mon DD HH24:MI') || ')', ', ') into later
+    from content_import_items a join content_import_items b on b.item_id = a.item_id and b.import_id <> a.import_id
+    join content_imports y on y.id = b.import_id
+    where a.import_id = p_import and y.status = 'committed' and y.created_at > x.created_at;
+  if later is not null then raise exception 'A newer import changed the same entries: %. Roll that back first.', later; end if;
+  for r in select * from content_import_items where import_id = p_import loop
+    if r.action = 'created' then update content_items set enabled = false, disabled_reason = 'rollback', updated_at = now() where id = r.item_id;
+    elsif r.action = 'updated' then update content_items set current_version = r.from_version, enabled = coalesce(r.was_enabled, enabled), updated_at = now() where id = r.item_id;
+    elsif r.action = 'reenabled' then update content_items set enabled = false, disabled_reason = 'rollback', updated_at = now() where id = r.item_id;
+    end if;
+    n := n + 1;
+  end loop;
+  update content_imports set status = 'rolled_back', rolled_back_by = auth.uid(), rolled_back_at = now() where id = p_import;
+  perform public.hsi_content_bump(x.scope_key);
+  return jsonb_build_object('importId', p_import, 'reverted', n);
+end $$;
+
+create or replace function public.content_set_enabled(p_items uuid[], p_enabled boolean) returns jsonb language plpgsql security definer set search_path = public as $$
+declare i content_items; n int := 0;
+begin
+  perform public.hs_uid();
+  for i in select * from content_items where id = any (coalesce(p_items, '{}')) loop
+    perform public.hsi_check_scope('manage', i.scope, i.campaign_id);
+    update content_items set enabled = p_enabled, disabled_reason = case when p_enabled then null else 'manual' end, updated_at = now() where id = i.id;
+    perform public.hsi_content_bump(i.scope_key); n := n + 1;
+  end loop;
+  return jsonb_build_object('changed', n);
+end $$;
+
+-- Point an entry at one of its versions (roll a single entry back or forward)
+create or replace function public.content_set_current(p_item uuid, p_version int) returns jsonb language plpgsql security definer set search_path = public as $$
+declare i content_items;
+begin
+  perform public.hs_uid();
+  select * into i from content_items where id = p_item;
+  if i.id is null then raise exception 'Entry not found.'; end if;
+  perform public.hsi_check_scope('manage', i.scope, i.campaign_id);
+  if not exists (select 1 from content_versions where item_id = p_item and version = p_version) then raise exception 'That version doesn''t exist.'; end if;
+  update content_items set current_version = p_version, updated_at = now() where id = p_item returning * into i;
+  perform public.hsi_content_bump(i.scope_key);
+  return public.hsi_item_json(i);
+end $$;
+
+-- Hand-made entries (the DM's Table Library forms, or "edit by hand" in the Admin library)
+create or replace function public.content_save_item(p_scope text, p_campaign uuid, p_entry jsonb, p_note text default '') returns jsonb language plpgsql security definer set search_path = public as $$
+declare sid uuid; r jsonb; i content_items; ex content_items;
+begin
+  perform public.hs_uid(); perform public.hsi_check_scope('edit', p_scope, p_campaign);
+  if p_entry ? 'itemId' then
+    select * into ex from content_items where id = (p_entry->>'itemId')::uuid;
+    if ex.id is not null and (ex.scope <> p_scope or ex.campaign_id is distinct from p_campaign) then raise exception 'That entry belongs to another library.'; end if;
+    if ex.id is not null then p_entry := p_entry || jsonb_build_object('kind', ex.kind, 'key', ex.key, 'parent', ex.parent_key, 'rules', ex.rules); end if;
+  end if;
+  sid := coalesce(ex.source_id, public.hsi_upsert_source(p_scope, p_campaign, jsonb_build_object('key', 'hand-made', 'name', case when p_scope = 'site' then 'Hand-made (site)' else 'Table Library' end, 'kind', 'hand-made')));
+  r := public.hsi_put_entry(p_scope, p_campaign, sid, null, p_entry, coalesce(p_note, ''));
+  perform public.hsi_content_bump(public.hsi_content_scope_key(p_scope, p_campaign));
+  select * into i from content_items where id = (r->>'itemId')::uuid;
+  return public.hsi_item_json(i) || jsonb_build_object('action', r->>'action');
+end $$;
+
+-- Full detail for one entry: versions, who uses which version, what depends on it
+create or replace function public.content_item_detail(p_item uuid) returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare i content_items; mgr boolean;
+begin
+  perform public.hs_uid();
+  select * into i from content_items where id = p_item;
+  if i.id is null or not public.hs_content_visible(i.scope, i.campaign_id) then raise exception 'Entry not found.'; end if;
+  mgr := public.hs_content_can('manage', i.scope, i.campaign_id);
+  return public.hsi_item_json(i) || jsonb_build_object(
+    'canManage', mgr,
+    'source', (select public.hsi_source_json(s) from content_sources s where s.id = i.source_id),
+    'versions', coalesce((select jsonb_agg(jsonb_build_object('version', v.version, 'hash', v.hash, 'note', v.note, 'createdAt', extract(epoch from v.created_at)::bigint,
+        'by', public.hsi_name(v.created_by), 'importId', v.import_id, 'filename', (select filename from content_imports x where x.id = v.import_id),
+        'automation', v.automation, 'usedBy', (select count(*) from character_content cc where cc.item_id = i.id and cc.version = v.version)) order by v.version desc)
+      from content_versions v where v.item_id = i.id), '[]'::jsonb),
+    'usage', case when mgr then coalesce((select jsonb_agg(jsonb_build_object('characterId', c.id, 'name', c.name, 'owner', public.hsi_name(c.owner_id), 'version', cc.version, 'role', cc.role) order by c.name)
+        from character_content cc join characters c on c.id = cc.character_id where cc.item_id = i.id), '[]'::jsonb) else null end,
+    'dependents', coalesce((select jsonb_agg(distinct jsonb_build_object('id', d.id, 'kind', d.kind, 'key', d.key, 'name', d.name)) from content_items d
+        join content_versions dv on dv.item_id = d.id and dv.version = d.current_version
+        where dv.deps @> jsonb_build_array(jsonb_build_object('kind', i.kind, 'key', i.key)) and d.id <> i.id
+          and public.hs_content_visible(d.scope, d.campaign_id)), '[]'::jsonb));
+end $$;
+
+create or replace function public.content_imports_list(p_scope text, p_campaign uuid) returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public.hs_uid(); perform public.hsi_check_scope('manage', p_scope, p_campaign);
+  return coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'filename', x.filename, 'status', x.status, 'summary', x.summary,
+      'createdAt', extract(epoch from x.created_at)::bigint, 'by', public.hsi_name(x.created_by),
+      'rolledBackAt', extract(epoch from x.rolled_back_at)::bigint, 'rolledBackBy', public.hsi_name(x.rolled_back_by),
+      'source', (select public.hsi_source_json(s) from content_sources s where s.id = x.source_id),
+      'items', (select coalesce(jsonb_agg(jsonb_build_object('itemId', ii.item_id, 'kind', i.kind, 'key', i.key, 'name', i.name, 'action', ii.action,
+          'from', ii.from_version, 'to', ii.to_version) order by i.kind, i.name), '[]'::jsonb)
+        from content_import_items ii join content_items i on i.id = ii.item_id where ii.import_id = x.id)) order by x.created_at desc)
+    from content_imports x where x.scope = p_scope and x.campaign_id is not distinct from p_campaign), '[]'::jsonb);
+end $$;
+
+-- Which characters use this entry (and which version)? Managers only.
+create or replace function public.content_usage(p_item uuid) returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare i content_items;
+begin
+  perform public.hs_uid();
+  select * into i from content_items where id = p_item;
+  if i.id is null then raise exception 'Entry not found.'; end if;
+  perform public.hsi_check_scope('manage', i.scope, i.campaign_id);
+  return coalesce((select jsonb_agg(jsonb_build_object('characterId', c.id, 'name', c.name, 'owner', public.hsi_name(c.owner_id), 'version', cc.version, 'role', cc.role) order by cc.version, c.name)
+    from character_content cc join characters c on c.id = cc.character_id where cc.item_id = p_item), '[]'::jsonb);
+end $$;
+
+-- Confirm or widen an entry's ruleset without a new version (e.g. a migrated Table Library entry: "yes, 2024", or "also works with 2014")
+create or replace function public.content_set_rules_info(p_item uuid, p_compatible text[], p_confirm boolean) returns jsonb language plpgsql security definer set search_path = public as $$
+declare i content_items;
+begin
+  perform public.hs_uid();
+  select * into i from content_items where id = p_item;
+  if i.id is null then raise exception 'Entry not found.'; end if;
+  perform public.hsi_check_scope('manage', i.scope, i.campaign_id);
+  update content_items set compatible = coalesce((select array_agg(distinct x) from unnest(coalesce(p_compatible, '{}')) x where x in ('2014', '2024') and x <> i.rules), '{}'),
+    rules_assumed = case when coalesce(p_confirm, false) then false else rules_assumed end, updated_at = now()
+  where id = p_item returning * into i;
+  perform public.hsi_content_bump(i.scope_key);
+  return public.hsi_item_json(i);
+end $$;
+
+create or replace function public.campaign_set_rulesets(p_campaign uuid, p_rulesets text[], p_allow_mixed boolean) returns jsonb language plpgsql security definer set search_path = public as $$
+declare rs text[];
+begin
+  perform public.hs_uid();
+  if not public.hs_is_dm(p_campaign) then raise exception 'Only the DM can do that.'; end if;
+  select coalesce(array_agg(distinct x order by x), '{}') into rs from unnest(coalesce(p_rulesets, '{}')) x where x in ('2014', '2024');
+  if cardinality(rs) = 0 then raise exception 'Pick at least one ruleset.'; end if;
+  if coalesce(p_allow_mixed, false) and cardinality(rs) < 2 then raise exception 'Mixing needs both rulesets switched on.'; end if;
+  update campaigns set rulesets = rs, allow_mixed = coalesce(p_allow_mixed, false) and cardinality(rs) = 2 where id = p_campaign;
+  return public.campaign_detail(p_campaign);
+end $$;
+
+-- Keep a character's relational content usage and progression history in step with its saved data.
+--   data.content = { "<itemId>": { "v": 3, "role": "class" }, … }
+--   data.history = [ { "seq": 1, "kind": "level", "level": 3, … }, … ]   (append-only on the server)
+create or replace function public.hsi_sync_character_content(p_char uuid, p_data jsonb) returns void language plpgsql as $$
+declare rs text := p_data->>'ruleset'; mx int;
+begin
+  update characters set ruleset = case when rs in ('2014', '2024', 'mixed') then rs else null end,
+                        ruleset_review = coalesce((p_data->>'rulesetReview')::boolean, false) where id = p_char;
+  if jsonb_typeof(p_data->'content') = 'object' then
+    -- only pins that point at a real version count; anything else is dropped
+    with pins as (
+      select k::uuid as item_id, (p_data->'content'->k->>'v')::int as version, coalesce(p_data->'content'->k->>'role', '') as role
+      from jsonb_object_keys(p_data->'content') k
+      where k ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' and (p_data->'content'->k->>'v') ~ '^[0-9]+$'
+        and exists (select 1 from content_versions v where v.item_id = k::uuid and v.version = (p_data->'content'->k->>'v')::int)),
+    gone as (delete from character_content cc where cc.character_id = p_char and not exists (select 1 from pins x where x.item_id = cc.item_id))
+    insert into character_content (character_id, item_id, version, role)
+    select p_char, item_id, version, role from pins
+    on conflict (character_id, item_id) do update set version = excluded.version, role = excluded.role, updated_at = now()
+      where character_content.version <> excluded.version or character_content.role <> excluded.role;
+  end if;
+  if jsonb_typeof(p_data->'history') = 'array' then
+    select coalesce(max(seq), 0) into mx from character_progression where character_id = p_char;
+    insert into character_progression (character_id, seq, kind, level, event)
+    select p_char, (h->>'seq')::int, left(coalesce(h->>'kind', 'event'), 30), public.hsi_int(h->>'level'), h
+    from jsonb_array_elements(p_data->'history') h
+    where (h->>'seq') ~ '^[0-9]+$' and (h->>'seq')::int > mx and pg_column_size(h) < 20000
+    on conflict do nothing;
+  end if;
+end $$;
+
+create or replace function public.character_history(p_id uuid) returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  perform public.hs_uid();
+  if not exists (select 1 from characters c where c.id = p_id and (c.owner_id = auth.uid() or public.hs_is_admin()
+      or exists (select 1 from campaign_members m join campaigns k on k.id = m.campaign_id where m.character_id = c.id and k.dm_id = auth.uid()))) then
+    raise exception 'Character not found.';
+  end if;
+  return coalesce((select jsonb_agg(p.event || jsonb_build_object('seq', p.seq, 'savedAt', extract(epoch from p.at)::bigint) order by p.seq)
+    from character_progression p where p.character_id = p_id), '[]'::jsonb);
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Migration: the Table Library moves into the Rules Library (campaign scope).
+-- Entries keep their ids (so characters built with them keep working); the old table stays as a backup.
+-- Safe to run again: entries already moved are left alone.
+-- ---------------------------------------------------------------------
+do $$
+declare r record; sid uuid;
+begin
+  for r in select distinct campaign_id from campaign_library loop
+    insert into content_sources (scope, campaign_id, key, name, kind, rules, attribution)
+    values ('campaign', r.campaign_id, 'table-library', 'Table Library', 'hand-made', '2024', 'Made by this campaign''s DM')
+    on conflict (scope_key, key) do nothing;
+  end loop;
+  insert into content_items (id, scope, campaign_id, kind, key, parent_key, rules, rules_assumed, source_id, name, current_version, created_at, updated_at)
+  select l.id, 'campaign', l.campaign_id, case when l.kind in ('feature', 'spell', 'weapon') then 'extra' else l.kind end, 'lib-' || l.id,
+         case when l.kind = 'subclass' then coalesce(l.data->>'parent', '') else '' end, '2024', true,
+         (select s.id from content_sources s where s.scope = 'campaign' and s.campaign_id = l.campaign_id and s.key = 'table-library'),
+         l.name, 1, l.created_at, l.updated_at
+  from campaign_library l
+  on conflict do nothing;
+  insert into content_versions (item_id, version, data, hash, note, created_at)
+  select l.id, 1, d, md5(d::text), 'Moved from the Table Library', l.updated_at
+  from campaign_library l
+  cross join lateral (select jsonb_build_object('_editor', l.data || jsonb_build_object('type', l.kind, 'name', l.name, 'source', l.grp)) as d) x
+  where exists (select 1 from content_items i where i.id = l.id)
+  on conflict do nothing;
+  insert into content_revisions (scope_key, rev) select distinct 'campaign:' || campaign_id::text, 1 from campaign_library on conflict do nothing;
+end $$;
+
+-- ---------------------------------------------------------------------
 -- Function permissions: app-facing RPCs and policy helpers for signed-in
 -- users only; internal hsi_* helpers for nobody but the owner.
 -- ---------------------------------------------------------------------
@@ -864,7 +1619,10 @@ begin
              'delete_character','spend_inspiration','rest_inspiration','campaign_detail','my_campaigns','create_campaign',
              'update_campaign','delete_campaign','regenerate_invite','add_player_by_email','join_campaign',
              'choose_campaign_character','remove_member','campaign_character','grant_inspiration','dm_adjust_hp',
-             'pending_events','mark_events_seen','encounter_state','encounter_op']))
+             'pending_events','mark_events_seen','encounter_state','encounter_op','library_list','library_save','library_delete','rally_start','rally_state','rally_tap','rally_finish',
+             'content_manifest','content_fetch','content_import_preview','content_import_commit','content_import_rollback','content_set_enabled',
+             'content_set_current','content_save_item','content_item_detail','content_imports_list','content_usage','campaign_set_rulesets','character_history',
+             'content_set_rules_info']))
   loop
     execute format('revoke all on function %s from public, anon', r.sig);
     if r.proname like 'hsi\_%' then
@@ -882,7 +1640,7 @@ do $$
 declare t text;
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    foreach t in array array['characters', 'campaigns', 'campaign_members', 'encounters', 'campaign_events'] loop
+    foreach t in array array['characters', 'campaigns', 'campaign_members', 'encounters', 'campaign_events', 'campaign_library', 'campaign_rallies'] loop
       if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
         execute format('alter publication supabase_realtime add table public.%I', t);
       end if;

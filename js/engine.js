@@ -28,7 +28,7 @@
   // Content database (SRD + packs merged by id)
   // ------------------------------------------------------------------
   const DB = { classes: [], species: [], backgrounds: [], feats: [], spells: [], weapons: [], armor: [], gear: [], optionSets: {}, masteryDesc: {}, conditions: {}, idx: {} };
-  const LISTS = ['classes','species','backgrounds','feats','spells','weapons','armor','gear'];
+  const LISTS = ['classes','species','backgrounds','feats','spells','weapons','armor','gear','magicItems'];
 
   function mergeList(base, add) {
     const out = base.slice();
@@ -44,6 +44,39 @@
     }
     return out;
   }
+  // ------------------------------------------------------------------
+  // Rulesets: each entry knows its ruleset (library entries carry _lib; built-in SRD is 2024)
+  // ------------------------------------------------------------------
+  const rulesOf = (x) => (x && x._lib ? x._lib.rules : '2024');
+  function rulesetsFor(ch) { const r = ch && ch.ruleset; return r === '2014' ? ['2014'] : r === 'mixed' ? ['2014', '2024'] : ['2024']; }
+  // Can a player pick this for this character now? (enabled, and fits the character's ruleset)
+  function offered(x, ch) {
+    if (!x || x.hidden) return false;
+    const ok = rulesetsFor(ch);
+    return ok.includes(rulesOf(x)) || ((x._lib && x._lib.compatible) || []).some((r) => ok.includes(r));
+  }
+  function offer(list, ch) { return (list || []).filter((x) => offered(x, ch)); }
+  function rulesProfile(ch) {
+    const r = (ch && ch.ruleset) || '2024';
+    return { ruleset: r, exhaustion: r === '2014' ? '2014' : '2024', backgroundAsi: r !== '2014' };
+  }
+
+  // ------------------------------------------------------------------
+  // Version views: a character is calculated with the content versions it uses, which may be
+  // older than the library's current ones. The app registers a resolver that returns a prepared DB.
+  // ------------------------------------------------------------------
+  let viewResolver = null; let inView = false;
+  function setViewResolver(fn) { viewResolver = fn; }
+  function snapshotDB() { const o = {}; for (const k of Object.keys(DB)) o[k] = DB[k]; return o; }
+  function restoreDB(o) { for (const k of Object.keys(DB)) if (!(k in o)) delete DB[k]; Object.assign(DB, o); }
+  function buildDB(packs) { const saved = snapshotDB(); try { loadContent(packs); return snapshotDB(); } finally { restoreDB(saved); } }
+  function withDB(db, fn) { if (!db) return fn(); const saved = snapshotDB(); restoreDB(db); try { return fn(); } finally { restoreDB(saved); } }
+  function inViewOf(ch, fn) {
+    if (inView || !viewResolver || !ch) return fn();
+    const db = viewResolver(ch); if (!db) return fn();
+    inView = true; try { return withDB(db, fn); } finally { inView = false; }
+  }
+
   function loadContent(packs) {
     for (const k of LISTS) DB[k] = [];
     DB.optionSets = {}; DB.masteryDesc = {}; DB.conditions = {};
@@ -55,13 +88,26 @@
         const c = DB.classes.find((x) => x.id === sc.class);
         if (c) c.subclasses = mergeList(c.subclasses || [], [sc]);
       }
-      Object.assign(DB.optionSets, p.optionSets || {});
+      // "classFeatures" at pack top level: [{class:'fighter', subclass?:'champion', level, name, …}] → added to that class/subclass
+      if (p.classFeatures) for (const cf of p.classFeatures) {
+        const ci = DB.classes.findIndex((x) => x.id === cf.class); if (ci < 0) continue;
+        const c = DB.classes[ci] = Object.assign({}, DB.classes[ci]);
+        const feat = Object.assign({}, cf); delete feat.class; delete feat.subclass;
+        if (cf.subclass) c.subclasses = (c.subclasses || []).map((sc) => (sc.id === cf.subclass ? Object.assign({}, sc, { features: (sc.features || []).concat([feat]).sort((a, b) => (a.level || 0) - (b.level || 0)) }) : sc));
+        else c.features = (c.features || []).concat([feat]).sort((a, b) => (a.level || 0) - (b.level || 0));
+      }
+      for (const [k, v] of Object.entries(p.optionSets || {})) DB.optionSets[k] = Array.isArray(DB.optionSets[k]) && p._mergeOptions ? mergeList(DB.optionSets[k], v) : v;
       Object.assign(DB.masteryDesc, p.masteryDesc || {});
       Object.assign(DB.conditions, p.conditions || {});
     }
     DB.idx = {};
     for (const k of LISTS) { DB.idx[k] = {}; for (const x of DB[k]) DB.idx[k][x.id] = x; }
     DB.items = Object.assign({}, DB.idx.weapons, DB.idx.armor, DB.idx.gear);
+    // Magic items: base item stats (if any) + the item's own fields
+    for (const m of DB.magicItems) {
+      const base = m.base && (DB.idx.weapons[m.base] || DB.idx.armor[m.base] || DB.idx.gear[m.base]);
+      DB.items[m.id] = Object.assign({}, base || {}, m, { kind: m.kind || (base ? base.kind : 'gear'), name: m.name, _magic: true, _base: base ? base.id : null });
+    }
     return DB;
   }
   // Accept slightly looser data from hand-written packs
@@ -109,7 +155,8 @@
   // ------------------------------------------------------------------
   // WALK: collect every feature, effect and choice granted to the character
   // ------------------------------------------------------------------
-  function walk(ch) {
+  function walk(ch) { return inViewOf(ch, () => walkRaw(ch)); }
+  function walkRaw(ch) {
     const total = ch.levels.length || 1;
     const ctx = { features: [], effects: [], choices: [], spellGrants: [], resources: [], total };
     const cls = classLevels(ch);
@@ -153,12 +200,16 @@
           case 'expertise': addEffects([{ expertise: vals }], scope, sourceName); break;
           case 'spell': for (const id of vals) ctx.spellGrants.push({ id, source: sourceName, cls: scope.cls, choice: true }); break;
           case 'asi': addEffects([{ abilities: value, cap: 20 }], scope, sourceName); break;
+          case 'asiOrFeat':
+            if (value && value.feat && DB.idx.feats[value.feat]) walkFeat(DB.idx.feats[value.feat], key, scope, sourceName);
+            else if (value && value.abilities) addEffects([{ abilities: value.abilities, cap: 20 }], scope, sourceName);
+            break;
           case 'ability': { const a = {}; for (const v of vals) a[v] = (a[v] || 0) + (def.amount || 1); addEffects([{ abilities: a, cap: def.cap || 20 }], scope, sourceName); break; }
           case 'option':
             for (const id of vals) {
               const o = rec.options.find((x) => x.id === id) || (DB.optionSets[def.optionSet] || def.options || []).find((x) => x.id === id);
               if (!o) continue;
-              ctx.features.push({ name: o.name, desc: o.desc || '', act: o.act, res: o.res, source: sourceName, sub: true, cls: scope.cls });
+              ctx.features.push(withDef({ name: o.name, desc: o.desc || '', act: o.act, res: o.res, source: sourceName, sub: true, cls: scope.cls }, o));
               addEffects(o.effects, scope, o.name);
               doChoices(o.choices, key + ':' + id, scope, o.name);
             }
@@ -174,7 +225,7 @@
       }
     }
     function walkFeat(feat, key, scope, via) {
-      ctx.features.push({ name: feat.name, desc: feat.desc, act: feat.act, res: feat.res, source: via ? 'Feat · ' + via : 'Feat', feat: true, cls: scope.cls });
+      ctx.features.push(withDef({ name: feat.name, desc: feat.desc, act: feat.act, res: feat.res, source: via ? 'Feat · ' + via : 'Feat', feat: true, cls: scope.cls }, feat));
       addEffects(feat.effects, scope, feat.name);
       doChoices(feat.choices, key + ':' + feat.id, scope, feat.name);
       if (feat.resources) for (const r of feat.resources) ctx.resources.push(Object.assign({ scope }, r));
@@ -240,7 +291,8 @@
   const customList = (ch, type) => (Array.isArray(ch.custom) ? ch.custom : []).filter((x) => x && x.type === type && x.name);
   const cleanDice = (v) => { const t = String(v || '').replace(/\s+/g, '').replace(/[xX]/g, '×'); return /^[0-9d+\-×()]*(mod)?[0-9d+\-]*$/.test(t) ? t : ''; };
 
-  function compute(ch) {
+  function compute(ch) { return inViewOf(ch, () => computeRaw(ch)); }
+  function computeRaw(ch) {
     const ctx = walk(ch);
     const unlocked = (x) => (Number(x.minLevel) || 0) <= Math.max(1, ch.levels.length);
     for (const f of customList(ch, 'feature')) {
@@ -255,6 +307,16 @@
     const L = Math.max(1, total);
     const pb = profBonus(L);
     const cls = classLevels(ch);
+    const itemNotes = [];
+    for (const it of ch.inventory || []) {
+      const d = it.ref && DB.items[it.ref]; if (!d || !d._magic) continue;
+      const active = !!it.equipped && (!d.attune || !!it.attuned);
+      const label = it.name || d.name;
+      if (d.charges && d.charges.max) ctx.resources.push({ id: 'item:' + it.uid, name: label + ' charges', uses: Number(d.charges.max), recharge: d.charges.recharge || 'dawn', note: d.charges.regain ? 'Regains ' + d.charges.regain : undefined });
+      if (!active) { if (d.attune && it.equipped && !it.attuned) itemNotes.push(label + ' needs attunement before its magic works.'); continue; }
+      for (const e of d.effects || []) ctx.effects.push(Object.assign({ _src: label, _cls: null }, e));
+      for (const f of d.features || []) ctx.features.push(Object.assign({}, f, { source: label, item: it.uid, res: f.res === 'charges' ? 'item:' + it.uid : f.res }));
+    }
     const eff = ctx.effects;
     const has = (k) => eff.some((e) => e[k]);
 
@@ -268,7 +330,12 @@
       scores[a] = Math.max(before, Math.min(cap, before + v));
       if (scores[a] !== before) breakdown[a].push(`${e._src} +${scores[a] - before}`);
     }
+    for (const e of eff) if (e.setAbility) for (const a of ABIL) {
+      const v = Number(e.setAbility[a]); if (!v || scores[a] >= v) continue;
+      breakdown[a].push(`${e._src} sets ${v}`); scores[a] = v;
+    }
     const mods = {}; for (const a of ABIL) mods[a] = mod(scores[a]);
+    const sumEff = (k, sub) => eff.reduce((s, e) => s + (e[k] === undefined ? 0 : sub ? Number((e[k] || {})[sub] || 0) : Number(e[k] || 0)), 0);
 
     // ---- Proficiencies
     const saveProf = new Set(); const skillProf = new Set(); const expertise = new Set();
@@ -284,7 +351,8 @@
     const jack = has('jack');
     const saveBonusAll = eff.filter((e) => e.saveBonus).reduce((m, e) => Math.max(m, Math.max(1, mods[e.saveBonus])), 0);
     const saves = {};
-    for (const a of ABIL) saves[a] = { prof: saveProf.has(a), total: mods[a] + (saveProf.has(a) ? pb : 0) + saveBonusAll };
+    const saveFlat = sumEff('saveAll');
+    for (const a of ABIL) saves[a] = { prof: saveProf.has(a), total: mods[a] + (saveProf.has(a) ? pb : 0) + saveBonusAll + saveFlat };
     const skills = {};
     for (const [id, [name, ab]] of Object.entries(SKILLS)) {
       const prof = skillProf.has(id); const exp = expertise.has(id) && prof;
@@ -296,16 +364,17 @@
     // ---- Equipment / AC
     const inv = ch.inventory || [];
     const itemDef = (it) => (it.ref && DB.items[it.ref]) || it;
+    const ib = (it) => Number(it.bonus || 0) + (itemDef(it)._magic ? Number(itemDef(it).bonus || 0) : 0);
     const worn = inv.filter((it) => it.equipped && itemDef(it).kind === 'armor');
     const armorItem = worn[0] ? Object.assign({}, itemDef(worn[0]), worn[0]) : null;
     const shieldItem = inv.find((it) => it.equipped && itemDef(it).kind === 'shield');
-    const shieldBonus = shieldItem ? (itemDef(shieldItem).ac || 2) + (shieldItem.bonus || 0) : 0;
+    const shieldBonus = shieldItem ? (itemDef(shieldItem).ac || 2) + ib(shieldItem) : 0;
     const heavy = armorItem && itemDef(worn[0]).cat === 'heavy';
     const acOptions = [];
     if (armorItem) {
       const d = itemDef(worn[0]);
       const dex = d.dexMax === null || d.dexMax === undefined ? mods.dex : Math.min(mods.dex, d.dexMax);
-      acOptions.push({ label: d.name, ac: d.ac + dex + (worn[0].bonus || 0) + shieldBonus + eff.filter((e) => e.acArmored).reduce((s, e) => s + e.acArmored, 0) });
+      acOptions.push({ label: d.name, ac: d.ac + dex + ib(worn[0]) + shieldBonus + eff.filter((e) => e.acArmored).reduce((s, e) => s + e.acArmored, 0) });
     } else {
       acOptions.push({ label: 'Unarmored', ac: 10 + mods.dex + shieldBonus });
       for (const e of eff) if (e.unarmored) {
@@ -314,7 +383,7 @@
       }
       if (ch.mageArmor) acOptions.push({ label: 'Mage Armor', ac: 13 + mods.dex + shieldBonus });
     }
-    const acMisc = inv.filter((it) => it.equipped && it.acBonus).reduce((s, it) => s + Number(it.acBonus || 0), 0) + Number(ch.acBonus || 0);
+    const acMisc = inv.filter((it) => it.equipped && it.acBonus).reduce((s, it) => s + Number(it.acBonus || 0), 0) + Number(ch.acBonus || 0) + sumEff('ac');
     const best = acOptions.reduce((m, o) => (o.ac > m.ac ? o : m), acOptions[0]);
     const ac = best.ac + acMisc;
     const armorWarning = armorItem && !armorProf.has(itemDef(worn[0]).cat) ? 'Not proficient with this armor: Disadvantage on Str/Dex rolls and no spellcasting.' : null;
@@ -332,7 +401,14 @@
     }
     const darkvision = eff.reduce((m, e) => Math.max(m, e.darkvision || 0), 0);
     const resist = [...new Set(eff.flatMap((e) => e.resist || []))];
-    const initiative = mods.dex + (has('initProf') ? pb : 0) + Number(ch.initBonus || 0);
+    const immune = [...new Set(eff.flatMap((e) => e.immune || []))];
+    const vulnerable = [...new Set(eff.flatMap((e) => e.vulnerable || []))];
+    const conditionImmune = [...new Set(eff.flatMap((e) => e.conditionImmune || []))];
+    const senses = {}; for (const e of eff) for (const [k, v] of Object.entries(e.senses || {})) senses[k] = Math.max(senses[k] || 0, Number(v) || 0);
+    const speeds = {}; for (const e of eff) for (const [k, v] of Object.entries(e.speeds || {})) { const n = v === 'walk' ? speed : Number(v) || 0; speeds[k] = Math.max(speeds[k] || 0, n); }
+    const languages = [...new Set(eff.flatMap((e) => e.languages || []))];
+    const reminders = eff.filter((e) => e.note).map((e) => ({ source: e._src, text: String(e.note) })).concat(itemNotes.map((t) => ({ source: 'Items', text: t })));
+    const initiative = mods.dex + (has('initProf') ? pb : 0) + Number(ch.initBonus || 0) + sumEff('initiative');
 
     // ---- HP
     const conMod = mods.con;
@@ -347,7 +423,7 @@
       const n = e.cls ? (cls.find((c) => c.id === e.cls) || { level: 0 }).level : total;
       hpMax += e.hpPerLevel * n + (n ? e.flat || 0 : 0);
     }
-    hpMax += Number(ch.hpBonus || 0);
+    hpMax += Number(ch.hpBonus || 0) + sumEff('hpMax');
     if (!total) hpMax = 0;
 
     // ---- Resources
@@ -390,8 +466,8 @@
       const extraCantrips = eff.filter((e) => e.cantrips && e.cls === c.id).reduce((s, e) => s + e.cantrips, 0);
       const lists = [k.list].concat(...eff.filter((e) => e.extraLists && e._cls === c.id).map((e) => e.extraLists));
       const abilityMod = mods[k.ability];
-      const atkBonus = pb + abilityMod + Number(ch.spellAtkBonus || 0);
-      const dc = 8 + pb + abilityMod + Number(ch.spellDcBonus || 0);
+      const atkBonus = pb + abilityMod + Number(ch.spellAtkBonus || 0) + sumEff('spellAttack') + sumEff('attack', 'spell');
+      const dc = 8 + pb + abilityMod + Number(ch.spellDcBonus || 0) + sumEff('spellDc');
       const known = ch.spells[c.id] || { cantrips: [], prepared: [] };
       let maxSpellLevel = 0;
       if (k.progression === 'pact') maxSpellLevel = k.pactLevel[c.level - 1];
@@ -480,11 +556,11 @@
       if (props.includes('finesse') || monkWeapon) ab = mods.dex > mods.str ? 'dex' : 'str';
       if (it.pact && has('pactBlade') && mods.cha > mods[ab]) ab = 'cha';
       const prof = proficientWith(w) || (it.pact && has('pactBlade'));
-      const bonus = Number(it.bonus || 0);
-      const hit = mods[ab] + (prof ? pb : 0) + bonus + (ranged ? rangedAtk : 0);
+      const bonus = ib(it);
+      const hit = mods[ab] + (prof ? pb : 0) + bonus + (ranged ? rangedAtk : 0) + sumEff('attack', ranged ? 'ranged' : 'melee') + sumEff('attack', 'all');
       let die = w.dmg;
       if (monkWeapon && maDie && dieAvg(maDie) > dieAvg(die)) die = maDie;
-      const dmgMod = mods[ab] + bonus;
+      const dmgMod = mods[ab] + bonus + sumEff('damage', ranged ? 'ranged' : 'melee') + sumEff('damage', 'all');
       const notes = [];
       if (rage && ab === 'str' && !ranged) notes.push(`+${rage.value.replace('+', '')} while raging`);
       if (props.length) notes.push(props.map(titleCase).join(', '));
@@ -527,6 +603,7 @@
       const v = c.value;
       let done;
       if (c.def.type === 'asi') done = v && Object.values(v).reduce((s, x) => s + x, 0) === 2;
+      else if (c.def.type === 'asiOrFeat') done = !!(v && (v.feat || (v.abilities && Object.values(v.abilities).reduce((s, x) => s + x, 0) === 2)));
       else if (c.def.type === 'subclass') done = !!v;
       else done = v !== undefined && v !== null && (Array.isArray(v) ? v.length >= c.n : true);
       if (!done) pending.push(c);
@@ -542,12 +619,51 @@
     return {
       ch, total, level: L, pb, scores, mods, breakdown, saves, skills, ac, acSource: best.label, acOptions, armorWarning,
       speed, darkvision, resist, initiative, hpMax, hpCurrent, tempHp: ch.hp.temp || 0, hitDice,
-      passive: { perception: 10 + skills.perception.total, investigation: 10 + skills.investigation.total, insight: 10 + skills.insight.total },
+      passive: { perception: 10 + skills.perception.total + sumEff('passive', 'perception'), investigation: 10 + skills.investigation.total + sumEff('passive', 'investigation'), insight: 10 + skills.insight.total + sumEff('passive', 'insight') },
       prof: { armor: [...armorProf], weapons: [...weaponProf], tools: [...tools], skills: [...skillProf], expertise: [...expertise] },
       classes: cls, species: sp, background: DB.idx.backgrounds[ch.background],
       features: ctx.features, choices: ctx.choices, pending, resources, columns,
       casting, slots, slotMaxLevel, pact, spells: spellsOut, attacks, actions, masteryMax, critRange, heavyArmor: heavy,
+      immune, vulnerable, conditionImmune, senses, speeds, languages, reminders,
+      manual: manualTracking(ctx.features, ch), problems: rulesCheck(ch, cls), profile: rulesProfile(ch),
     };
+  }
+
+  // Never pretend: list every feature or item whose mechanics aren't fully automated
+  // The full definition behind a sheet feature (feats and options are summarised on the sheet), for automation checks
+  function withDef(f, def) { try { Object.defineProperty(f, '_def', { value: def, enumerable: false }); } catch (e) {} return f; }
+  function manualTracking(features, ch) {
+    const LC = window.LibraryCore; if (!LC) return [];
+    const out = [];
+    for (const f of features) { const a = LC.featureAutomation(f._def || f); f.auto = a.level; if (a.notes.length && a.level !== 'info') out.push({ name: f.name, source: f.source, level: a.level, notes: a.notes }); }
+    for (const it of ch.inventory || []) {
+      const d = it.ref && DB.items[it.ref]; if (!d || !d._magic) continue;
+      const a = LC.automation({ kind: 'magicItem', data: d });
+      if (a.notes.length) out.push({ name: it.name || d.name, source: 'Item', level: a.level, notes: a.notes });
+      if ((d.spells || []).length) out.push({ name: it.name || d.name, source: 'Item', level: 'partial', notes: ['casting its spells (and spending charges) is done by hand'] });
+    }
+    return out;
+  }
+
+  // Rule-mix checks: content from a ruleset this character doesn't use, or incompatible combinations
+  function rulesCheck(ch, cls) {
+    const ok = rulesetsFor(ch); const out = [];
+    const fits = (x) => !x || ok.includes(rulesOf(x)) || ((x._lib && x._lib.compatible) || []).some((r) => ok.includes(r));
+    const label = (x) => `${x.name} (${rulesOf(x)})`;
+    const rs = ch.ruleset || '2024';
+    for (const c of cls) {
+      if (c.def && !fits(c.def)) out.push(`${label(c.def)} doesn't fit this character's ${rs} rules.`);
+      const sub = c.def && (c.def.subclasses || []).find((x) => x.id === c.subclass);
+      if (sub && !fits(sub)) out.push(`${label(sub)} doesn't fit this character's ${rs} rules.`);
+      if (sub && c.def && rulesOf(sub) !== rulesOf(c.def) && !((sub._lib && sub._lib.compatible) || []).includes(rulesOf(c.def)))
+        out.push(`${sub.name} is a ${rulesOf(sub)} subclass on a ${rulesOf(c.def)} class and isn't marked as compatible.`);
+    }
+    const sp = DB.idx.species[ch.species]; const bg = DB.idx.backgrounds[ch.background];
+    if (sp && !fits(sp)) out.push(`${label(sp)} doesn't fit this character's ${rs} rules.`);
+    if (bg && !fits(bg)) out.push(`${label(bg)} doesn't fit this character's ${rs} rules.`);
+    const spAbil = sp && (sp.features || []).some((f) => (f.effects || []).some((e) => e.abilities)) && rulesOf(sp) === '2014';
+    if (spAbil && Object.values(ch.bgAsi || {}).some(Boolean)) out.push('Ability increases come from both a 2014 species and a background. Use one or the other.');
+    return out;
   }
 
   function dieAvg(d) { const m = String(d).match(/(\d*)d(\d+)/); if (!m) return Number(d) || 0; return (Number(m[1] || 1) * (Number(m[2]) + 1)) / 2; }
@@ -570,8 +686,8 @@
   }
 
   // Spells a caster class may choose from
-  function spellOptions(k, level) {
-    return DB.spells.filter((s) => (level === 0 ? s.level === 0 : s.level >= 1 && s.level <= k.maxSpellLevel) && (s.classes || []).some((c) => k.lists.includes(c)))
+  function spellOptions(k, level, ch) {
+    return DB.spells.filter((s) => offered(s, ch) && (level === 0 ? s.level === 0 : s.level >= 1 && s.level <= k.maxSpellLevel) && (s.classes || []).some((c) => k.lists.includes(c)))
       .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
   }
 
@@ -579,6 +695,11 @@
   function featAllowed(feat, sheet) {
     const p = feat.prereq; if (!p) return true;
     if (p.level && sheet.total < p.level) return false;
+    if (p.feat && !sheet.features.some((f) => f.feat && (f.name === ((DB.idx.feats[p.feat] || {}).name)))) return false;
+    if (p.class && !sheet.classes.some((c) => [].concat(p.class).includes(c.id))) return false;
+    if (p.spellcasting && !(sheet.casting.length || sheet.spells.length)) return false;
+    if (p.proficiency && ![].concat(p.proficiency).every((x) => sheet.prof.armor.includes(x) || sheet.prof.weapons.includes(x) || sheet.prof.tools.includes(x))) return false;
+    if (p.species && ![].concat(p.species).includes(sheet.ch.species)) return false;
     if (p.abilities) {
       const checks = Object.entries(p.abilities).map(([a, v]) => sheet.scores[a] >= v);
       if (p.any ? !checks.some(Boolean) : !checks.every(Boolean)) return false;
@@ -608,5 +729,6 @@
     return { total, parts };
   }
 
-  window.Engine = { DB, loadContent, newCharacter, classLevels, walk, compute, spellOptions, featAllowed, multiclassOk, roll, mod, sign, profBonus, slug, titleCase, ABIL, ABIL_NAME, SKILLS, SLOTS };
+  window.Engine = { DB, loadContent, newCharacter, classLevels, walk, compute, spellOptions, featAllowed, multiclassOk, roll, mod, sign, profBonus, slug, titleCase, ABIL, ABIL_NAME, SKILLS, SLOTS,
+    rulesOf, rulesetsFor, offered, offer, rulesProfile, setViewResolver, buildDB, withDB, rulesCheck };
 })();

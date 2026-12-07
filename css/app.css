@@ -393,7 +393,7 @@ input.switch:checked { background: var(--ember); } input.switch:checked::after {
 .now-name { font-size: 22px; color: var(--ember2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
 
 /* ---------- Inspiration ceremony ---------- */
-.insp-overlay { position: fixed; inset: 0; z-index: 110; display: grid; place-items: center; overflow: hidden; background: rgba(8,6,4,.88); animation: fade .35s; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: opacity .45s; }
+.insp-overlay { position: fixed; inset: 0; z-index: 110; display: grid; place-items: center; overflow: hidden; background: rgba(8,6,4,.93); animation: fade .35s; transition: opacity .45s; }
 .insp-overlay.out { opacity: 0; }
 .insp-glow { position: absolute; inset: -20%; background: radial-gradient(circle at 50% 38%, rgba(255,216,107,.42), rgba(232,116,59,.16) 28%, transparent 55%); animation: breathe 3s ease-in-out infinite; }
 .insp-rays { position: absolute; left: 50%; top: 38%; width: 180vmax; height: 180vmax; margin: -90vmax 0 0 -90vmax; opacity: .5;
@@ -408,13 +408,18 @@ input.switch:checked { background: var(--ember); } input.switch:checked::after {
   background: radial-gradient(circle, rgba(255,220,120,.6), rgba(255,190,80,.22) 38%, transparent 64%); animation: breathe 3s ease-in-out infinite; }
 .insp-coin { width: 100%; height: 100%; transform-style: preserve-3d; animation: coinDrop .9s cubic-bezier(.2,1.25,.45,1) both, coinSpin 4.6s .9s ease-in-out infinite; }
 .insp-coin .coin3d { --t: 13px; }
-/* a glint that sweeps across whichever face is showing */
-.insp-coin .coin-face::after { content: ''; position: absolute; inset: 0; border-radius: 50%;
-  background: linear-gradient(115deg, transparent 38%, rgba(255,250,225,.5) 50%, transparent 62%) no-repeat; background-size: 260% 100%;
-  animation: coinGlint 2.3s 1s ease-in-out infinite; }
-@keyframes coinGlint { 0% { background-position: 130% 0; } 55%, 100% { background-position: -30% 0; } }
+/* Safari on iPhone doesn't always hide a coin face when it turns away, so the faces also swap
+   on the same timeline as the spin: star until the coin is edge-on (32%), owlbear until 78%, star again. */
+.insp-coin .coin-front { animation: coinFront 4.6s .9s infinite; }
+.insp-coin .coin-back { animation: coinBack 4.6s .9s infinite; opacity: 0; }
+@keyframes coinFront { 0%, 31.9% { opacity: 1; } 32%, 77.9% { opacity: 0; } 78%, 100% { opacity: 1; } }
+@keyframes coinBack { 0%, 31.9% { opacity: 0; } 32%, 77.9% { opacity: 1; } 78%, 100% { opacity: 0; } }
 .insp-shadow { position: absolute; left: 22%; right: 22%; bottom: -14px; height: 14px; border-radius: 50%; background: radial-gradient(rgba(0,0,0,.55), transparent 70%); animation: shadowIn .9s both; }
-@keyframes coinDrop { 0% { transform: translateY(-70vh) scale(.5) rotateY(0); opacity: 0; } 60% { opacity: 1; } 100% { transform: translateY(0) scale(1) rotateY(720deg); } }
+/* transform only: animating opacity on the coin itself makes Chrome flatten it (both sides then show the star) */
+@keyframes coinDrop { 0% { transform: translateY(-70vh) scale(.5) rotateY(0); } 100% { transform: translateY(0) scale(1) rotateY(720deg); } }
+/* the fade-in lives on the frame around the coin instead */
+.insp-coin-wrap { animation: coinFadeIn .55s ease-out backwards; }
+@keyframes coinFadeIn { from { opacity: 0; } to { opacity: 1; } }
 /* show the star, flip to the owlbear, hold, flip back */
 @keyframes coinSpin { 0%, 24% { transform: rotateY(0); } 40%, 70% { transform: rotateY(180deg); } 86%, 100% { transform: rotateY(360deg); } }
 @keyframes shadowIn { 0% { opacity: 0; transform: scaleX(.3); } 100% { opacity: 1; transform: none; } }
@@ -455,7 +460,7 @@ input.switch:checked { background: var(--ember); } input.switch:checked::after {
 .turn-flash.combat { background: radial-gradient(circle at 50% 45%, rgba(209,75,75,.95), rgba(120,24,24,.95) 55%, rgba(30,8,8,.97)); color: #fff0f0; }
 .turn-flash .tf-big { text-shadow: 0 4px 30px rgba(0,0,0,.25); }
 @media (prefers-reduced-motion: reduce) {
-  .insp-coin, .insp-rays, .insp-glow, .insp-title span, .give-coin .coin3d, .insp-coin .coin-face::after, .insp-coin-wrap::before, .auth-emblem, .combat-cta.live, .live-dot::before, .lvl-num { animation: none !important; opacity: 1 !important; transform: none !important; }
+  .insp-coin, .insp-rays, .insp-glow, .insp-title span, .give-coin .coin3d, .insp-coin .coin-front, .insp-coin .coin-back, .insp-coin-wrap::before, .auth-emblem, .combat-cta.live, .live-dot::before, .lvl-num { animation: none !important; opacity: 1 !important; transform: none !important; }
   .insp-kicker, .insp-for, .insp-msg, .insp-tokens, .insp-hint { animation: none; opacity: 1; }
 }
 .list > .li > svg, .li > svg:first-child { width: 22px; height: 22px; flex: none; color: var(--ink2); }
@@ -699,3 +704,62 @@ body { font-variant-numeric: lining-nums; }
   background: radial-gradient(closest-side, rgba(255,140,50,.16), rgba(224,122,46,.06) 55%, transparent); animation: hearth 3.2s ease-in-out infinite; }
 body:has(.auth-wrap) .embers-global, body:has(.auth-wrap) .hearth-glow { display: none; }
 @media (prefers-reduced-motion: reduce) { .embers-global { display: none; } .hearth-glow { animation: none; } }
+
+/* ---------- Spin the coin to spend Inspiration ---------- */
+.spin-overlay { position: fixed; inset: 0; z-index: 112; display: grid; place-items: center; background: rgba(8,6,4,.96); animation: fade .3s; transition: opacity .4s; }
+.spin-overlay.out, .rally-overlay.out { opacity: 0; }
+.spin-stage { text-align: center; padding: 24px; width: min(420px, 100%); animation: coinFadeIn .4s ease-out backwards; }
+.spin-kicker { font-family: 'Cinzel', serif; letter-spacing: .3em; text-transform: uppercase; color: var(--brass); font-size: 13px; }
+.spin-coin-wrap { width: 210px; height: 210px; margin: 26px auto 18px; perspective: 760px; touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none;
+  filter: drop-shadow(0 14px 30px rgba(255,190,80,.35)); }
+.spin-coin-wrap .coin3d { --t: 15px; }
+.spin-coin-wrap.landed { filter: drop-shadow(0 0 40px rgba(255,216,107,.8)); transition: filter .3s; }
+.spin-hint { font-family: 'Almendra', serif; font-size: 22px; color: var(--ink); }
+.spin-sub { margin-top: 6px; color: var(--muted, #b8a58a); font-size: 14px; }
+.spin-cancel { margin-top: 22px; }
+
+/* ---------- Nat 1 Rally ---------- */
+.rally-overlay { position: fixed; inset: 0; z-index: 115; display: grid; place-items: center; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none;
+  background: radial-gradient(circle at 50% 40%, rgba(120,24,12,.92), rgba(10,6,4,.97) 70%), #0c0705; animation: fade .3s; transition: opacity .4s, background .4s; }
+.rally-overlay.live { background: radial-gradient(circle at 50% 40%, rgba(170,40,14,.95), rgba(14,7,4,.97) 72%), #0c0705; }
+.rally-overlay.won { background: radial-gradient(circle at 50% 40%, rgba(214,160,40,.85), rgba(14,9,4,.97) 72%), #0c0705; }
+.rally-overlay.saved { background: radial-gradient(circle at 50% 40%, rgba(196,110,30,.88), rgba(14,8,4,.97) 72%), #0c0705; }
+.rally-overlay.saved .rd-fill { stroke: #ffd27a; }
+.rally-overlay.lost { background: radial-gradient(circle at 50% 40%, rgba(60,40,34,.92), rgba(8,6,5,.98) 72%), #0c0705; }
+.rally-stage { text-align: center; padding: calc(18px + var(--safe-t, 0px)) 20px calc(18px + var(--safe-b, 0px)); width: min(440px, 100%); pointer-events: none; }
+.rally-kicker { font-family: 'Cinzel', serif; letter-spacing: .32em; text-transform: uppercase; color: #ffcf8a; font-size: 12px; }
+.rally-title { font-family: 'Almendra', serif; font-size: 44px; line-height: 1.05; margin-top: 6px; color: #fff3dc; text-shadow: 0 4px 20px rgba(0,0,0,.6); }
+.rally-title b { color: #ffb347; }
+.rally-title b.num { font-family: 'Alegreya Sans', sans-serif; font-weight: 800; }
+.rally-sub { color: #f1d9b8; font-size: 15px; margin: 8px auto 0; max-width: 340px; }
+.rally-dial { position: relative; width: min(62vw, 250px); aspect-ratio: 1; margin: 18px auto 12px; }
+.rally-dial svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.rd-track { fill: rgba(0,0,0,.35); stroke: rgba(255,220,170,.15); stroke-width: 12; }
+.rd-fill { fill: none; stroke: #ffb347; stroke-width: 12; stroke-linecap: round; transition: stroke-dashoffset .12s; filter: drop-shadow(0 0 8px rgba(255,170,60,.8)); }
+.rally-overlay.made .rd-fill, .rally-overlay.won .rd-fill { stroke: #ffe28a; }
+.rally-overlay.lost .rd-fill { stroke: #8a6a5a; filter: none; }
+.rd-center { position: absolute; inset: 0; display: grid; place-content: center; }
+.rd-big { font-family: 'Alegreya Sans', sans-serif; font-weight: 800; font-size: 84px; line-height: 1; color: #fff6e2; text-shadow: 0 0 24px rgba(255,170,60,.7); font-variant-numeric: tabular-nums lining-nums; }
+.rd-small { font-family: 'Cinzel', serif; letter-spacing: .18em; text-transform: uppercase; font-size: 12px; color: #ffd9a6; margin-top: 4px; }
+.rd-big.pop { animation: rdPop .5s cubic-bezier(.2,1.6,.4,1); }
+.rd-big.bump { animation: rdBump .12s ease-out; }
+@keyframes rdPop { from { transform: scale(2.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes rdBump { from { transform: scale(1.14); } to { transform: scale(1); } }
+.rally-overlay.won .rd-big { font-size: 110px; color: #ffe9a8; }
+.rally-timer { height: 8px; border-radius: 99px; background: rgba(0,0,0,.4); overflow: hidden; margin: 0 auto 14px; width: min(320px, 86%); }
+.rally-timer i { display: block; height: 100%; background: linear-gradient(90deg, #ffe28a, #ff7a3a); transform-origin: left; }
+.rally-team { display: grid; gap: 6px; width: min(340px, 92%); margin: 0 auto; }
+.rt-row { display: grid; grid-template-columns: 7.5em 1fr 2.6em; gap: 8px; align-items: center; font-size: 13px; color: #f6e6cc; text-align: left; }
+.rt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt-bar { height: 8px; border-radius: 99px; background: rgba(0,0,0,.4); overflow: hidden; }
+.rt-bar i { display: block; height: 100%; background: #ff9a4a; transition: width .4s; }
+.rt-row.ok .rt-bar i { background: #ffe28a; }
+.rt-n { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rally-foot { margin-top: 14px; font-size: 13px; color: #e8cfa8; }
+.rally-overlay.live .rally-foot { animation: breathe 1.2s ease-in-out infinite; }
+.nat1-btn { background: linear-gradient(180deg, #b8361c, #7c1e0e); color: #fff1dc; border-color: rgba(255,140,90,.6); font-weight: 800; letter-spacing: .02em; }
+@media (prefers-reduced-motion: reduce) { .rd-big.pop, .rd-big.bump { animation: none; } }
+
+/* Rules Library */
+.rl-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rl-filters select { min-width: 0; }

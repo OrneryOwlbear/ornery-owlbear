@@ -8,7 +8,7 @@
   const $ = (s) => document.querySelector(s);
 
   S.auth = { mode: 'signin', email: '', password: '', name: '', err: '', info: '', busy: false };
-  S.campaigns = null; S.campaign = null; S.campaignId = null; S.adminUsers = null; S.library = {}; S.libCampaignId = null;
+  S.campaigns = null; S.campaign = null; S.campaignId = null; S.adminUsers = null; 
 
   const PRESETS = ['Great roleplay', 'Clever idea', 'Heroic moment', 'Made the table laugh', 'True to your character', 'Brave choice'];
   const timeAgo = (t) => { const s = (Date.now() - new Date(t).getTime()) / 1000; if (s < 60) return 'just now'; if (s < 3600) return Math.floor(s / 60) + 'm ago'; if (s < 86400) return Math.floor(s / 3600) + 'h ago'; return Math.floor(s / 86400) + 'd ago'; };
@@ -41,14 +41,14 @@
       S.chars = await Cl.loadCharacters(); Cl.cache(S.chars);
       await refreshCampaigns();
     } catch (e) { H.flash(e.message); }
-    loadLibraries();
+    if (window.Library) window.Library.refresh().then(() => { if (window.Library.migrateAll()) H.render(); });
     startUserRealtime();
     H.render();
     pendingEvents();
     if (window.InitUI) window.InitUI.resume();
   }
   function onSignedOut() {
-    signedInFor = null; S.library = {}; H.setLibPack(null);
+    signedInFor = null; if (window.Library) window.Library.signOut();
     if (window.InitUI) window.InitUI.leave();
     S.mode = Cl.available ? 'cloud' : 'guest'; S.chars = []; S.cur = null; S.campaigns = null; S.campaign = null; S.adminUsers = null;
     S.view = 'auth'; S.auth = Object.assign(S.auth, { mode: 'signin', password: '', err: '', info: '' }); S.modal = null;
@@ -113,6 +113,9 @@
     } else if (ev.kind === 'inspiration_spent') {
       FX.spendBurst(null); H.showToast({ what: `${p.characterName} spent Inspiration`, total: '✦', how: `${p.by} · ${p.total} left · ${p.campaignName || ''}` }, 5000);
       seen(); if (S.view === 'campaign') refreshCampaignSoon();
+    } else if (ev.kind === 'rally') {
+      seen();
+      try { const st = await Cl.rpc('rally_state', { p_rally: p.rallyId }); if (st.status === 'live' && st.age < (st.duration || 10) + 2) runRally(st, p, false); } catch (e) {}
     } else if (ev.kind === 'member_added') {
       FX.play('claim'); H.showToast({ what: `You joined ${p.campaignName}`, total: '⚔', how: `${p.by} added you. Pick a character for it.` }, 6000);
       seen(); refreshListSoon();
@@ -128,7 +131,7 @@
   async function refreshCampaigns() { if (!Cl.user) return; S.campaigns = await Cl.rpc('my_campaigns'); }
   let listTimer = null;
   function refreshListSoon() { clearTimeout(listTimer); listTimer = setTimeout(async () => { try { await refreshCampaigns(); if (S.view === 'campaign') await loadCampaign(S.campaignId); softRender(); } catch (e) {} }, 300); }
-  async function loadCampaign(id) { S.campaign = await Cl.rpc('campaign_detail', { p_id: id }); if (!S.library[id]) loadLibraries(id); return S.campaign; }
+  async function loadCampaign(id) { S.campaign = await Cl.rpc('campaign_detail', { p_id: id }); if (window.Library) window.Library.refresh(); return S.campaign; }
   let campTimer = null;
   function refreshCampaignSoon() { clearTimeout(campTimer); campTimer = setTimeout(async () => { if (S.view !== 'campaign' || !S.campaignId) return; try { await loadCampaign(S.campaignId); softRender(); } catch (e) {} }, 250); }
 
@@ -287,7 +290,8 @@
 
       ${c.isDm ? `<div class="grid2">
           <button class="btn primary" data-a="cpRun">${ICON.sword} ${enc ? 'Resume combat' : 'Run combat'}</button>
-          <button class="btn insp-btn" data-a="cpGive">${ICON.star} Give Inspiration</button></div>` : ''}
+          <button class="btn insp-btn" data-a="cpGive">${ICON.star} Give Inspiration</button></div>
+        <button class="btn block nat1-btn" data-a="rallyPick" data-c="${c.id}">Natural 1! Rally the table</button>` : ''}
 
       ${!c.isDm ? `<div class="section-title">Your character</div>
         ${mine && mine.character ? `<div class="card row"><div class="avatar">${initial(mine.character.name)}</div><div class="grow"><b class="serif" style="font-size:18px">${esc(mine.character.name)}</b><div class="small mute">${esc((mine.character.stats || {}).summary || '')}</div></div><button class="btn sm" data-a="cpPick">Change</button></div>`
@@ -297,9 +301,10 @@
       <div class="list party">${c.members.length ? c.members.map((m) => memberCard(m, c)).join('') : `<div class="li small mute">${c.isDm ? 'No players yet — add them by email or share the invite code.' : 'Nobody here yet.'}</div>`}</div>
       ${c.isDm ? `<button class="btn block" data-a="cpAdd" ${count >= c.maxPlayers ? 'disabled' : ''}>${ICON.plus} Add player${count >= c.maxPlayers ? ' (campaign full)' : ''}</button>` : ''}
 
-      ${c.isDm || (S.library[c.id] || []).length ? `<div class="section-title">Table Library</div>
-      <button class="card row tap lib-cta" style="width:100%" data-a="${c.isDm ? 'cpLibrary' : 'cpLibPlayer'}"><div class="grow" style="text-align:left"><b>${c.isDm ? 'Your subclasses, feats, spells & gear' : 'Extra options from your DM'}</b>
-        <div class="small mute">${(S.library[c.id] || []).length} entr${(S.library[c.id] || []).length === 1 ? 'y' : 'ies'} · ${c.isDm ? 'players add them from their sheets' : 'add them to your character'}</div></div><span class="pill gold">${c.isDm ? 'Manage' : 'Browse'}</span></button>` : ''}
+      ${(() => { const n = window.Library ? window.Library.countFor(c.id) : 0; return c.isDm || n ? `<div class="section-title">Table Library</div>
+      <button class="card row tap lib-cta" style="width:100%" data-a="${c.isDm ? 'cpLibrary' : 'cpLibPlayer'}"><div class="grow" style="text-align:left"><b>${c.isDm ? 'Your classes, subclasses, species, feats, spells & gear' : 'Extra options from your DM'}</b>
+        <div class="small mute">${n} entr${n === 1 ? 'y' : 'ies'} · ${c.isDm ? 'players add them from their sheets' : 'add them to your character'}</div></div><span class="pill gold">${c.isDm ? 'Manage' : 'Browse'}</span></button>` : ''; })()}
+      ${c.isDm ? `<button class="card row tap" style="width:100%" data-a="rlCampRules"><div class="grow" style="text-align:left"><b>Rulesets</b><div class="small mute">${esc((c.rulesets || ['2024']).join(' + '))}${c.allowMixed ? ' · mixing allowed' : ''}</div></div><span class="pill">Change</span></button>` : ''}
 
       <div class="section-title">Table log</div>
       <div class="card feed">${c.events.length ? c.events.map((e) => eventLine(e, c)).join('') : '<div class="small mute">Nothing yet. Things that happen at the table show up here.</div>'}</div>
@@ -310,92 +315,40 @@
 
 
   // ------------------------------------------------------------------
-  // TABLE LIBRARY — the DM's own entries players can add to characters
+  // TABLE LIBRARY — now part of the Rules Library (js/library.js). These stay for older callers.
   // ------------------------------------------------------------------
-  async function loadLibraries(only) {
-    if (!Cl.user || !S.campaigns) return;
-    const ids = only ? [only] : S.campaigns.map((c) => c.id);
-    await Promise.all(ids.map(async (id) => { try { S.library[id] = await Cl.rpc('library_list', { p_campaign: id }); } catch (e) { /* not in it anymore */ } }));
-    rebuildPack(); syncAllCopies(); softRender();
-  }
-  const PICKABLE = ['feature', 'spell', 'weapon'];
-  function rebuildPack() { const all = [].concat(...Object.values(S.library).map((l) => l || [])); if (H.setLibPack(H.libToPack(all))) H.render(); }
-  function libIndex() { const all = {}; for (const list of Object.values(S.library)) for (const e of list || []) all[e.id] = e; return all; }
-  function syncAllCopies() {
-    const all = libIndex(); let any = false;
-    for (const c of S.chars || []) if (H.syncLibCopies(c, all)) { c.updated = Date.now(); any = true; if (Cl.user) Cl.queueSave(c); }
-    if (any) Cl.cache(S.chars);
-  }
-  function libraryCount() { return Object.values(S.library).reduce((n, l) => n + (l || []).filter((e) => PICKABLE.includes(e.type)).length, 0); }
   const campName = (id) => ((S.campaigns || []).find((c) => c.id === id) || (S.campaign && S.campaign.id === id ? S.campaign : null) || { name: 'Campaign' }).name;
-  const isDmOf = (id) => !!((S.campaigns || []).find((c) => c.id === id && c.isDm) || (S.campaign && S.campaign.id === id && S.campaign.isDm));
-  const typePill = (e) => e.type === 'spell' ? `<span class="pill violet">${e.level ? H.ORD(Number(e.level)) + ' spell' : 'Cantrip'}</span>` : e.type === 'weapon' ? '<span class="pill ember">Weapon</span>'
-    : e.type === 'class' ? '<span class="pill gold">Class</span>' : e.type === 'subclass' ? `<span class="pill gold">${esc((E.DB.idx.classes[e.parent] || {}).name ? E.DB.idx.classes[e.parent].name + ' subclass' : 'Subclass')}</span>` : e.type === 'species' ? '<span class="pill gold">Species</span>' : '<span class="pill">Feature</span>';
-  const groupsOf = (list) => { const g = {}; for (const e of list || []) (g[e.source || 'Other'] = g[e.source || 'Other'] || []).push(e); return Object.entries(g); };
-  function hasEntry(ch, e) { return !!ch && ((ch.custom || []).some((x) => x.lib === e.id) || (ch.inventory || []).some((x) => x.lib === e.id)); }
+  const libraryCount = () => (window.Library ? window.Library.extrasCount() : 0);
+  const openPicker = () => window.Library && window.Library.openPicker();
+  const librarySave = (m, d, more) => window.Library && window.Library.saveHandMade(m, d, more);
+  const loadLibraries = () => window.Library && window.Library.refresh();
 
-  function viewLibrary() {
-    const id = S.libCampaignId; const list = S.library[id] || []; const dm = isDmOf(id);
-    return `
-    <div class="topbar"><div class="row"><button class="iconbtn" data-a="cpLibBack" aria-label="Back">${ICON.back}</button>
-      <div class="grow title-block"><div class="name">Table Library</div><div class="sub">${esc(campName(id))} · ${list.length} entr${list.length === 1 ? 'y' : 'ies'}</div></div></div></div>
-    <main class="stack">
-      <div class="card"><b class="serif" style="font-size:18px">Your table's own rules</b>
-        <p class="small mute" style="margin:6px 0 0">Add the classes, subclasses, species, feats, spells and gear your table uses. Classes, subclasses and species show up in the character builder; everything else players add from their sheet (Features → Custom). Write each one as a short summary in your own words.</p></div>
-      ${dm ? `<button class="btn primary block" data-a="cpLibNew">${ICON.plus} New entry</button>` : ''}
-      ${list.length ? groupsOf(list).map(([g, es]) => `<div class="section-title">${esc(g)} · ${es.length}</div><div class="list">${es.map((e) => `
-        <div class="li ${dm ? 'tap' : ''}" ${dm ? `data-a="cpLibEdit" data-id="${e.id}"` : ''} style="display:block"><div class="row"><b class="grow">${esc(e.name)}</b>${e.minLevel ? `<span class="pill">Lv ${Number(e.minLevel)}</span>` : ''}${typePill(e)}</div>
-          ${e.desc ? `<div class="feat-desc clamp">${esc(H.plain(e.desc))}</div>` : ''}</div>`).join('')}
-        ${dm ? `<button class="li tap small" style="width:100%;color:var(--brass)" data-a="cpLibNew" data-source="${esc(g === 'Other' ? '' : g)}">${ICON.plus} Add to ${esc(g)}</button>` : ''}</div>`).join('')
-        : `<div class="empty card">${dm ? 'Nothing here yet. Tap <b>New entry</b>. Tip: use <b>Save + next</b> to add a whole subclass in a row.' : 'Your DM hasn\'t added anything yet.'}</div>`}
-    </main>`;
+  // ------------------------------------------------------------------
+  // NAT 1 RALLY — the DM's button; every player taps on their own phone
+  // ------------------------------------------------------------------
+  let rallyOn = null;
+  function runRally(st, p, isDm) {
+    if (rallyOn === st.id) return; rallyOn = st.id;
+    const id = st.id; let taps = 0, lastSent = 0, sending = false, settled = false, poller = 0;
+    const send = async (final) => {
+      if (sending && !final) return; sending = true; lastSent = Date.now();
+      try { ui.update(await Cl.rpc('rally_tap', { p_rally: id, p_taps: taps, p_final: !!final })); } catch (e) {} finally { sending = false; }
+    };
+    const settle = async () => {
+      for (let i = 0; i < 24 && !settled; i++) {
+        try { const r = await Cl.rpc('rally_finish', { p_rally: id }); ui.update(r); if (r.status !== 'live') { settled = true; clearInterval(poller); ui.result(r.result != null ? r.result : r.status === 'won' ? 20 : 1, r.average); rallyOn = null; return; } } catch (e) {}
+        await new Promise((res) => setTimeout(res, 1000));
+      }
+      clearInterval(poller); rallyOn = null; if (!settled) ui.close();
+    };
+    const ui = FX.rally({ targetName: st.targetName || (p && p.characterName), goal: st.goal, duration: st.duration, canTap: !isDm,
+      onTap: (n) => { taps = n; if (Date.now() - lastSent > 650) send(false); },
+      onEnd: async (n) => { taps = n; if (!isDm) await send(true); setTimeout(settle, isDm ? 1500 : 300); } });
+    // keep everyone's bars moving even when this phone isn't tapping
+    poller = setInterval(async () => { if (settled) return clearInterval(poller); try { ui.update(isDm || Date.now() - lastSent < 650 ? await Cl.rpc('rally_state', { p_rally: id }) : await (send(false), Cl.rpc('rally_state', { p_rally: id }))); } catch (e) {} }, 900);
   }
-
-  function viewPicker(m) {
-    const ch = H.ch(); const pick = (id) => (S.library[id] || []).filter((e) => PICKABLE.includes(e.type));
-    const ids = Object.keys(S.library).filter((id) => pick(id).length);
-    const lvl = ch ? (ch.levels || []).length : 0;
-    return shell("DM's Table Library", `<div class="stack-s">
-      <p class="small mute" style="margin:0">Adding to <b>${esc((ch && ch.name) || 'your character')}</b>. Features marked with a level appear on the sheet once you reach it.</p>
-      ${ids.length ? ids.map((cid) => `${ids.length > 1 ? `<div class="section-title">${esc(campName(cid))}</div>` : ''}
-        ${groupsOf(pick(cid)).map(([g, es]) => { const left = es.filter((e) => !hasEntry(ch, e)).length; return `
-        <div class="card" style="padding:0;overflow:hidden"><div class="row" style="padding:12px 14px;border-bottom:1px solid var(--line)"><b class="grow serif" style="font-size:17px">${esc(g)}</b>
-          ${left ? `<button class="btn sm primary" data-a="libAddGroup" data-c="${cid}" data-g="${esc(g)}">Add all ${left > 1 ? '(' + left + ')' : ''}</button>` : '<span class="pill moss">All added</span>'}</div>
-          <div class="list" style="border:0;border-radius:0">${es.map((e) => { const got = hasEntry(ch, e); return `
-            <div class="li"><div class="grow"><div class="row" style="gap:6px"><b>${esc(e.name)}</b>${e.minLevel ? `<span class="pill ${lvl >= e.minLevel ? '' : 'sky'}">Lv ${Number(e.minLevel)}</span>` : ''}${typePill(e)}</div>
-              ${e.desc ? `<div class="tiny mute clamp" style="margin-top:2px">${esc(H.plain(e.desc))}</div>` : ''}</div>
-              ${got ? '<span class="pill moss">✓ Added</span>' : `<button class="btn sm" data-a="libAdd" data-c="${cid}" data-id="${e.id}">Add</button>`}</div>`; }).join('')}</div></div>`; }).join('')}`).join('')
-        : '<div class="empty card">Your DM hasn\'t added anything to the Table Library yet.</div>'}
-      </div>`, `<button class="btn primary block" data-a="close">Done</button>`, { full: true });
-  }
-
-  function openPicker() {
-    if (!H.ch()) return H.flash('Open a character first.');
-    H.openModal({ type: 'libpick' });
-    loadLibraries();
-  }
-  function libEntry(cid, id) { return (S.library[cid] || []).find((e) => e.id === id); }
-  function addEntries(cid, entries) {
-    const ch = H.ch(); if (!ch) return;
-    let n = 0; for (const e of entries) if (!hasEntry(ch, e)) { H.addLibEntry(ch, e, cid); n++; }
-    H.save(); H.render(); FX.play('claim'); FX.haptic('claim');
-    H.flash(n === 1 ? `${entries[0].name} added to ${ch.name || 'your character'}.` : `${n} entries added.`);
-  }
-  async function librarySave(m, d, more) {
-    const cid = m.campaignId; const entry = Object.assign({}, d);
-    if (!/^[0-9a-f-]{36}$/i.test(entry.id || '')) delete entry.id;
-    const list = await busy(() => Cl.rpc('library_save', { p_campaign: cid, p_entries: [entry] }));
-    if (!list) return;
-    S.library[cid] = list; FX.play('tick');
-    if (more) { S.modal = { type: 'custom', target: 'library', campaignId: cid, campaignName: m.campaignName, d: H.newDraft(d.type, d.act, d.source) }; H.flash(`${d.name} saved. Next one…`); }
-    else { S.modal = null; H.flash(`${d.name} saved to the library.`); }
-    rebuildPack(); syncAllCopies(); H.render();
-  }
-  function libraryDelete(m, id) {
-    H.askConfirm('Delete this library entry?', 'Players who already added it keep their copy.', 'Delete', async () => {
-      const list = await busy(() => Cl.rpc('library_delete', { p_campaign: m.campaignId, p_ids: [id] }));
-      if (list) S.library[m.campaignId] = list; rebuildPack(); H.render();
-    });
+  function soloRally(name) {
+    const ui = FX.rally({ targetName: name, goal: 100, duration: 10, canTap: true, onEnd: (n) => setTimeout(() => ui.result(n > 0 ? Math.min(20, 10 + Math.floor(n / 10)) : 1, n), 600) });
   }
 
   // ------------------------------------------------------------------
@@ -423,7 +376,6 @@
   function modal(m) {
     const c = S.campaign; const p = Cl.profile || {};
     switch (m.type) {
-      case 'libpick': return viewPicker(m);
       case 'cpCreate': return shell('New campaign', `<div class="stack-s">
           <label class="small mute" for="cpName">Name</label><input id="cpName" maxlength="80" placeholder="e.g. Curse of the Ember Crown">
           <label class="small mute" for="cpDesc">Pitch (optional)</label><textarea id="cpDesc" maxlength="500" placeholder="A one-line hook your players will see."></textarea>
@@ -592,24 +544,30 @@
       H.showToast({ what: 'Inspiration sent', total: '✦', how: res.map((r) => `${r.name} (${r.total})`).join(', ') }, 3500);
       if (S.view === 'peek') await refreshPeek(); else { await loadCampaign(S.campaign.id); H.render(); }
     }),
-    cpLibrary: () => { S.libCampaignId = S.campaign.id; S.view = 'library'; window.scrollTo(0, 0); H.render(); loadLibraries(S.campaign.id); },
+    cpLibrary: () => window.Library.openCampaignLibrary(S.campaign.id),
     cpLibBack: () => { S.view = 'campaign'; H.render(); },
-    cpLibNew: (d) => { const t = { Classes: 'class', Subclasses: 'subclass', Species: 'species' }[d.source] || 'feature';
-      H.openModal({ type: 'custom', target: 'library', campaignId: S.libCampaignId, campaignName: campName(S.libCampaignId), d: H.newDraft(t, '', t === 'feature' ? d.source || '' : undefined) }); },
-    cpLibEdit: (d) => {
-      const e = libEntry(S.libCampaignId, d.id); if (!e) return;
-      const dd = JSON.parse(JSON.stringify(e)); delete dd.updatedAt;
-      if (dd.type === 'spell') { dd.roll = dd.atk ? 'attack' : dd.save ? 'save' : ''; if (!dd.atk) dd.atk = 'ranged'; if (!dd.save) dd.save = 'dex'; dd.healMod = dd.healMod !== false; }
-      H.openModal({ type: 'custom', target: 'library', edit: true, campaignId: S.libCampaignId, campaignName: campName(S.libCampaignId), d: dd });
-    },
     cpLibPlayer: () => {
       const mine = S.campaign.members.find((m) => m.isMe); const cid = mine && mine.character && mine.character.id;
       if (cid && S.chars.find((x) => x.id === cid)) S.cur = cid;
       if (!H.ch()) { if (S.chars.length) S.cur = S.chars[0].id; else return H.flash('Make a character first.'); }
       openPicker();
     },
-    libAdd: (d) => { const e = libEntry(d.c, d.id); if (e) addEntries(d.c, [e]); },
-    libAddGroup: (d) => addEntries(d.c, (S.library[d.c] || []).filter((e) => PICKABLE.includes(e.type) && (e.source || 'Other') === d.g)),
+    rallyPick: (d) => {
+      const local = d.c === 'local' || !Cl.user;
+      let party = [];
+      if (!local && S.campaign && S.campaign.id === d.c) party = S.campaign.members.filter((m) => !m.isDm && m.character).map((m) => ({ id: m.character.id, name: m.character.name }));
+      else if (S.room && S.room.entries) party = S.room.entries.filter((e) => e.kind === 'pc').map((e) => ({ id: e.charId || '', name: e.name }));
+      H.openModal({ type: 'detail', title: 'Natural 1!', sub: local ? 'Tap on this phone' : 'Players tap for 10 seconds',
+        body: `<p class="small mute" style="margin-top:0">${local ? 'Runs on this phone.' : 'Every player’s phone gets the mini-game. Their average taps in 10 seconds sets the new roll: 100+ is a 20, 90–99 a 19, 80–89 an 18, and so on down to 10.'} Who rolled it?</p>
+          <div class="stack-s">${party.map((m) => `<button class="btn block" data-a="rallyGo" data-c="${esc(d.c)}" data-id="${esc(m.id)}" data-name="${esc(m.name)}">${esc(m.name)}</button>`).join('')}
+          <button class="btn block nat1-btn" data-a="rallyGo" data-c="${esc(d.c)}" data-id="" data-name="">${party.length ? 'Just start it' : 'Start the rally'}</button></div>`, foot: '' });
+    },
+    rallyGo: async (d) => {
+      H.closeModal();
+      if (d.c === 'local' || !Cl.user) return soloRally(d.name);
+      const st = await busy(() => Cl.rpc('rally_start', { p_campaign: d.c, p_character: /^[0-9a-f-]{36}$/i.test(d.id || '') ? d.id : null }));
+      if (st) runRally(st, { characterName: d.name }, true);
+    },
     cpRun: () => window.InitUI.runCombat(S.campaign.id, S.campaign.name),
     cpJoinCombat: () => window.InitUI.joinCombat(S.campaign.id, S.campaign.name),
     cpImportGuest: () => busy(async () => {
@@ -629,11 +587,14 @@
     }),
     inspSpend: async () => {
       const c = H.ch(); if (!c) return;
-      const el = document.querySelector('.give-coin');
+      H.closeModal();
+      const left = Math.max(0, Number(c.inspiration || 0) - 1);
+      const ok = await FX.spinToSpend({ sub: `${c.name || 'Your character'} · ${left} left after this` });
+      if (!ok) return;
       if (S.mode === 'cloud' && Cl.user) {
         try { await Cl.flush(); c.inspiration = await Cl.rpc('spend_inspiration', { p_id: c.id }); } catch (e) { return H.flash(e.message); }
       } else { c.inspiration = Math.max(0, (c.inspiration || 0) - 1); H.save(); }
-      FX.spendBurst(el); H.closeModal();
+      H.render();
       H.showToast({ what: 'Inspiration spent', total: '✦', how: 'Reroll that die and take the new result!' }, 3500);
     },
     inspAdj: (d) => { const c = H.ch(); c.inspiration = Math.max(0, Math.min(9, Number(c.inspiration || 0) + Number(d.d))); if (Number(d.d) > 0) FX.play('claim'); H.save(); H.render(); },
@@ -671,6 +632,6 @@
   window.CampaignUI = {
     viewAuth, viewCampaign, viewAdmin, modal, homeHeader, homeCampaigns, guestImportCard, onSignedIn, open,
     campaigns: () => S.campaigns, campaignById: (id) => (S.campaigns || []).find((c) => c.id === id) || (S.campaign && S.campaign.id === id ? { id, name: S.campaign.name, isDm: S.campaign.isDm, myCharacterId: ((S.campaign.members.find((m) => m.isMe) || {}).character || {}).id } : null),
-    refreshListSoon, refreshPeek, uuid, viewLibrary, libraryCount, openPicker, librarySave, libraryDelete, loadLibraries,
+    refreshListSoon, refreshPeek, uuid, libraryCount, openPicker, librarySave, loadLibraries,
   };
 })();
